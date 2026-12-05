@@ -29,6 +29,7 @@ impl UinputInjector {
         keys.insert(Key::KEY_LEFTCTRL);
         keys.insert(Key::KEY_INSERT);
         keys.insert(Key::KEY_V);
+        keys.insert(Key::KEY_BACKSPACE);
 
         let device = VirtualDeviceBuilder::new()
             .map_err(|e| DictateError::Injector(format!("failed to open /dev/uinput: {e}")))?
@@ -70,6 +71,19 @@ impl UinputInjector {
 impl TextInjector for UinputInjector {
     fn backend_name(&self) -> &'static str {
         "uinput"
+    }
+
+    fn delete_chars(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            let events = [
+                InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 1),
+                InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 0),
+            ];
+            self.device
+                .emit(&events)
+                .map_err(|e| DictateError::Injector(format!("uinput backspace failed: {e}")))?;
+        }
+        Ok(())
     }
 
     fn inject_text(&mut self, text: &str) -> Result<()> {

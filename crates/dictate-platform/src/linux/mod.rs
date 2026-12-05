@@ -2,6 +2,7 @@ pub mod clipboard;
 pub mod hotkey_evdev;
 pub mod hotkey_portal;
 pub mod inject_cli;
+pub mod inject_ibus;
 pub mod inject_portal;
 pub mod inject_uinput;
 pub mod keymap;
@@ -19,6 +20,7 @@ use crate::linux::hotkey_portal::PortalHotkeyListener;
 use crate::linux::inject_cli::{
     ClipboardOnlyInjector, WtypeInjector, XdotoolInjector, has_wtype, has_xdotool,
 };
+use crate::linux::inject_ibus::{IBusInjector, probe_ibus_connection};
 use crate::linux::inject_portal::PortalInjector;
 use crate::linux::inject_uinput::UinputInjector;
 use crate::linux::notify::NotifySendNotifier;
@@ -37,7 +39,8 @@ pub fn create_hotkey_listener(config: &Config) -> Result<Box<dyn HotkeyListener>
                 return Ok(Box::new(PortalHotkeyListener::new(&trigger)));
             }
             Err(DictateError::Hotkey(
-                "no hotkey backend available (neither readable /dev/input/event* nor GlobalShortcuts portal)".to_string(),
+                "no hotkey backend available (neither readable /dev/input/event* nor GlobalShortcuts portal)"
+                    .to_string(),
             ))
         }
         "evdev" => Ok(Box::new(EvdevHotkeyListener::new(&trigger)?)),
@@ -48,37 +51,49 @@ pub fn create_hotkey_listener(config: &Config) -> Result<Box<dyn HotkeyListener>
     }
 }
 
+fn create_fallback_injector(config: &Config, notifier: Arc<dyn Notifier>) -> Result<Box<dyn TextInjector>> {
+    if UinputInjector::is_available() && (has_wl_copy() || has_xclip()) {
+        match UinputInjector::new(&config.injector) {
+            Ok(inj) => return Ok(Box::new(inj)),
+            Err(e) => tracing::warn!("uinput injector failed: {e}"),
+        }
+    }
+    if is_wayland_session() && has_wl_copy() && PortalInjector::is_available() {
+        match PortalInjector::new(&config.injector) {
+            Ok(inj) => return Ok(Box::new(inj)),
+            Err(e) => tracing::warn!("RemoteDesktop portal injector failed: {e}"),
+        }
+    }
+    if is_wayland_session() && has_wtype() {
+        return Ok(Box::new(WtypeInjector));
+    }
+    if !is_wayland_session() && has_xdotool() && has_xclip() {
+        return Ok(Box::new(XdotoolInjector::new(&config.injector)?));
+    }
+    if has_wl_copy() || has_xclip() {
+        return Ok(Box::new(ClipboardOnlyInjector::new(notifier)));
+    }
+    Err(DictateError::Injector(
+        "no text injection backend available (install wl-clipboard or xclip)".to_string(),
+    ))
+}
+
 pub fn create_text_injector(config: &Config) -> Result<Box<dyn TextInjector>> {
     let notifier = create_notifier(config);
     match config.injector.backend.to_ascii_lowercase().as_str() {
         "auto" => {
-            if UinputInjector::is_available() && (has_wl_copy() || has_xclip()) {
-                match UinputInjector::new(&config.injector) {
+            let fallback = create_fallback_injector(config, Arc::clone(&notifier)).ok();
+            if IBusInjector::is_available() {
+                match IBusInjector::new(fallback) {
                     Ok(inj) => return Ok(Box::new(inj)),
-                    Err(e) => tracing::warn!("uinput injector failed: {e}"),
+                    Err(e) => tracing::warn!("IBus injector unavailable ({e}), using fallback"),
                 }
             }
-            if is_wayland_session() && has_wl_copy() && PortalInjector::is_available() {
-                match PortalInjector::new(&config.injector) {
-                    Ok(inj) => return Ok(Box::new(inj)),
-                    Err(e) => tracing::warn!("RemoteDesktop portal injector failed: {e}"),
-                }
-            }
-            if is_wayland_session() && has_wtype() {
-                return Ok(Box::new(WtypeInjector));
-            }
-            if !is_wayland_session() && has_xdotool() && has_xclip() {
-                return Ok(Box::new(XdotoolInjector::new(&config.injector)?));
-            }
-            if has_wl_copy() || has_xclip() {
-                tracing::warn!(
-                    "falling back to clipboard-only injector; install udev rule for uinput or enable RemoteDesktop portal"
-                );
-                return Ok(Box::new(ClipboardOnlyInjector::new(notifier)));
-            }
-            Err(DictateError::Injector(
-                "no text injection backend available (install wl-clipboard or xclip)".to_string(),
-            ))
+            create_fallback_injector(config, notifier)
+        }
+        "ibus" => {
+            let fallback = create_fallback_injector(config, notifier).ok();
+            Ok(Box::new(IBusInjector::new(fallback)?))
         }
         "uinput" => Ok(Box::new(UinputInjector::new(&config.injector)?)),
         "portal" => Ok(Box::new(PortalInjector::new(&config.injector)?)),
@@ -107,6 +122,7 @@ pub fn diagnose_linux() -> Vec<DiagnosticItem> {
     let xclip_ok = has_xclip();
     let wtype_ok = has_wtype();
     let xdotool_ok = has_xdotool();
+    let ibus_probe = probe_ibus_connection();
 
     vec![
         DiagnosticItem {
@@ -120,7 +136,7 @@ pub fn diagnose_linux() -> Vec<DiagnosticItem> {
             detail: if evdev_ok {
                 "readable keyboard devices found".to_string()
             } else {
-                "not readable (add user to 'input' group for zero-popup single-key hotkeys)"
+                "not readable (run `sudo ./scripts/install-udev.sh` + re-login for RightAlt)"
                     .to_string()
             },
         },
@@ -128,9 +144,18 @@ pub fn diagnose_linux() -> Vec<DiagnosticItem> {
             label: "Hotkey: XDG GlobalShortcuts portal".to_string(),
             ok: gs_portal,
             detail: if gs_portal {
-                "available".to_string()
+                "available (supports combos/function keys; not bare modifiers like RightAlt)"
+                    .to_string()
             } else {
                 "not available".to_string()
+            },
+        },
+        DiagnosticItem {
+            label: "Injector: IBus direct typing (no clipboard)".to_string(),
+            ok: ibus_probe.is_ok(),
+            detail: match ibus_probe {
+                Ok(msg) => msg,
+                Err(e) => format!("unavailable ({e})"),
             },
         },
         DiagnosticItem {
@@ -139,7 +164,7 @@ pub fn diagnose_linux() -> Vec<DiagnosticItem> {
             detail: if uinput_ok {
                 "writable".to_string()
             } else {
-                "not writable (run scripts/install-udev.sh for zero-popup paste)".to_string()
+                "not writable (run scripts/install-udev.sh for zero-popup fallback)".to_string()
             },
         },
         DiagnosticItem {

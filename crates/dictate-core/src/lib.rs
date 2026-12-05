@@ -11,6 +11,6 @@ pub use controller::DictationController;
 pub use error::{DictateError, Result};
 pub use model_manager::{ModelPaths, ModelPreset};
 pub use traits::{
-    AsrEngine, AudioCapture, AudioDeviceInfo, HotkeyEvent, HotkeyListener, Notifier,
-    TextInjector, Transcript,
+    AsrEngine, AsrSession, AudioCapture, AudioDeviceInfo, HotkeyEvent, HotkeyListener, Notifier,
+    StreamUpdate, TextInjector, Transcript,
 };

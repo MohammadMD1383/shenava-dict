@@ -63,6 +63,17 @@ impl TextInjector for PortalInjector {
         "portal"
     }
 
+    fn delete_chars(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            if let Err(e) = send_combo_once(&self.session, &[], evdev::Key::KEY_BACKSPACE) {
+                tracing::warn!("RemoteDesktop backspace failed ({e}), reconnecting session");
+                self.session = open_remote_desktop_session()?;
+                send_combo_once(&self.session, &[], evdev::Key::KEY_BACKSPACE)?;
+            }
+        }
+        Ok(())
+    }
+
     fn inject_text(&mut self, text: &str) -> Result<()> {
         let snapshot = if self.restore_clipboard {
             Some(clipboard::capture_snapshot())

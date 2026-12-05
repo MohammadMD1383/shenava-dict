@@ -19,6 +19,7 @@ const SHORTCUT_ID: &str = "dictate";
 
 pub struct PortalHotkeyListener {
     preferred_trigger: String,
+    is_bare_modifier: bool,
 }
 
 impl PortalHotkeyListener {
@@ -29,6 +30,7 @@ impl PortalHotkeyListener {
     pub fn new(trigger: &KeyTrigger) -> Self {
         Self {
             preferred_trigger: trigger_to_portal_string(trigger),
+            is_bare_modifier: trigger.is_bare_modifier(),
         }
     }
 }
@@ -39,6 +41,14 @@ impl HotkeyListener for PortalHotkeyListener {
     }
 
     fn run(self: Box<Self>, tx: Sender<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
+        if self.is_bare_modifier {
+            return Err(DictateError::Hotkey(format!(
+                "bare modifier key '{}' is not supported by the XDG GlobalShortcuts portal; \
+                 run `sudo ./scripts/install-udev.sh` and re-login to enable evdev, \
+                 or set a non-modifier hotkey like `F9` or `Super+Space`",
+                self.preferred_trigger
+            )));
+        }
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

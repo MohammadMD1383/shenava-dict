@@ -1,17 +1,19 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
 
 use crate::config::AsrMode;
 use crate::error::{DictateError, Result};
-use crate::traits::{AsrEngine, Transcript};
+use crate::traits::{AsrEngine, AsrSession, StreamUpdate, Transcript};
 
 struct ModelSlot {
-    models: Option<tinyasr::Models>,
+    models: Option<Arc<tinyasr::Models>>,
     last_used: Instant,
 }
 
@@ -20,7 +22,7 @@ pub struct TinyAsrEngine {
     vad_path: PathBuf,
     threads: usize,
     mode: AsrMode,
-    slot: Mutex<ModelSlot>,
+    slot: Arc<Mutex<ModelSlot>>,
 }
 
 impl TinyAsrEngine {
@@ -30,10 +32,10 @@ impl TinyAsrEngine {
             vad_path,
             threads,
             mode,
-            slot: Mutex::new(ModelSlot {
+            slot: Arc::new(Mutex::new(ModelSlot {
                 models: None,
                 last_used: Instant::now(),
-            }),
+            })),
         }
     }
 
@@ -46,7 +48,7 @@ impl TinyAsrEngine {
             .unwrap_or(2)
     }
 
-    fn load_models_from_disk(&self) -> Result<tinyasr::Models> {
+    fn load_models_from_disk(&self) -> Result<Arc<tinyasr::Models>> {
         let t0 = Instant::now();
         let asr_bytes = read_maybe_gz(&self.asr_path)?;
         let vad_bytes = fs::read(&self.vad_path)?;
@@ -66,25 +68,31 @@ impl TinyAsrEngine {
             langs = ?models.langs(),
             "loaded tinyasr model"
         );
-        Ok(models)
+        Ok(Arc::new(models))
     }
 
-    fn ensure_loaded<'a>(&self, guard: &'a mut ModelSlot) -> Result<&'a tinyasr::Models> {
+    fn get_or_load(&self) -> Result<Arc<tinyasr::Models>> {
+        let mut guard = self
+            .slot
+            .lock()
+            .map_err(|_| DictateError::Model("ASR mutex poisoned".to_string()))?;
         if guard.models.is_none() {
             guard.models = Some(self.load_models_from_disk()?);
         }
         guard.last_used = Instant::now();
-        Ok(guard.models.as_ref().unwrap())
+        Ok(Arc::clone(guard.models.as_ref().unwrap()))
+    }
+
+    fn touch_last_used(&self) {
+        if let Ok(mut guard) = self.slot.lock() {
+            guard.last_used = Instant::now();
+        }
     }
 }
 
 impl AsrEngine for TinyAsrEngine {
     fn preload(&self) -> Result<()> {
-        let mut guard = self
-            .slot
-            .lock()
-            .map_err(|_| DictateError::Model("ASR mutex poisoned".to_string()))?;
-        let _ = self.ensure_loaded(&mut guard)?;
+        let _ = self.get_or_load()?;
         Ok(())
     }
 
@@ -108,16 +116,13 @@ impl AsrEngine for TinyAsrEngine {
     }
 
     fn supported_languages(&self) -> Result<Vec<String>> {
-        let mut guard = self
-            .slot
-            .lock()
-            .map_err(|_| DictateError::Model("ASR mutex poisoned".to_string()))?;
-        let models = self.ensure_loaded(&mut guard)?;
+        let models = self.get_or_load()?;
         Ok(models.langs().into_iter().map(str::to_string).collect())
     }
 
     fn transcribe(&self, audio_16k: &[f32], languages: &[String], beam: usize) -> Result<Transcript> {
-        let audio_duration = Duration::from_secs_f64(audio_16k.len() as f64 / tinyasr::SAMPLE_RATE as f64);
+        let audio_duration =
+            Duration::from_secs_f64(audio_16k.len() as f64 / tinyasr::SAMPLE_RATE as f64);
         if audio_16k.is_empty() {
             return Ok(Transcript {
                 text: String::new(),
@@ -127,18 +132,14 @@ impl AsrEngine for TinyAsrEngine {
             });
         }
 
-        let mut guard = self
-            .slot
-            .lock()
-            .map_err(|_| DictateError::Model("ASR mutex poisoned".to_string()))?;
-        let models = self.ensure_loaded(&mut guard)?;
-
+        let models = self.get_or_load()?;
         let lang_refs: Vec<&str> = languages.iter().map(String::as_str).collect();
         let t0 = Instant::now();
 
         let (text, language) = match self.mode {
             AsrMode::Full => {
-                let mut tr = tinyasr::Transcription::new(models, audio_16k, &lang_refs, beam.max(1));
+                let mut tr =
+                    tinyasr::Transcription::new(&models, audio_16k, &lang_refs, beam.max(1));
                 let mut all_words = Vec::new();
                 for words in &mut tr {
                     all_words.extend(words);
@@ -149,7 +150,10 @@ impl AsrEngine for TinyAsrEngine {
             AsrMode::Streaming => {
                 let mut opts = tinyasr::Options::default();
                 opts.beam = beam.max(1);
-                let mut session = tinyasr::Session::new(models, &lang_refs, opts);
+                if let Some(first) = languages.first() {
+                    opts.start_lang = first.clone();
+                }
+                let mut session = tinyasr::Session::new(&models, &lang_refs, opts);
                 let mut committed: Vec<tinyasr::Word> = Vec::new();
                 for chunk in audio_16k.chunks(3200) {
                     apply_session_events(session.push(chunk), &mut committed);
@@ -161,7 +165,7 @@ impl AsrEngine for TinyAsrEngine {
         };
 
         let decode_duration = t0.elapsed();
-        guard.last_used = Instant::now();
+        self.touch_last_used();
 
         Ok(Transcript {
             text,
@@ -170,6 +174,134 @@ impl AsrEngine for TinyAsrEngine {
             decode_duration,
         })
     }
+
+    fn start_session(&self, languages: &[String], beam: usize) -> Result<Box<dyn AsrSession>> {
+        let models = self.get_or_load()?;
+        let languages = languages.to_vec();
+        let last_lang = languages.first().cloned().unwrap_or_default();
+        let slot = Arc::clone(&self.slot);
+        let (tx, rx) = mpsc::channel::<SessionCmd>();
+
+        let worker = std::thread::Builder::new()
+            .name("shenava-asr-session".to_string())
+            .spawn(move || {
+                let lang_refs: Vec<&str> = languages.iter().map(String::as_str).collect();
+                let mut opts = tinyasr::Options::default();
+                opts.beam = beam.max(1);
+                if let Some(first) = languages.first() {
+                    opts.start_lang = first.clone();
+                }
+                let mut session = tinyasr::Session::new(&models, &lang_refs, opts);
+
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        SessionCmd::Push(samples, reply) => {
+                            let events = session.push(&samples);
+                            if let Ok(mut g) = slot.lock() {
+                                g.last_used = Instant::now();
+                            }
+                            let _ = reply.send((map_events(events), session.lang().to_string()));
+                        }
+                        SessionCmd::Finish(reply) => {
+                            let events = session.finish();
+                            if let Ok(mut g) = slot.lock() {
+                                g.last_used = Instant::now();
+                            }
+                            let _ = reply.send((map_events(events), session.lang().to_string()));
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| DictateError::Model(format!("failed to spawn ASR session thread: {e}")))?;
+
+        Ok(Box::new(TinyAsrSession {
+            tx,
+            worker: Some(worker),
+            last_lang,
+        }))
+    }
+}
+
+enum SessionCmd {
+    Push(Vec<f32>, Sender<(Vec<StreamUpdate>, String)>),
+    Finish(Sender<(Vec<StreamUpdate>, String)>),
+}
+
+struct TinyAsrSession {
+    tx: Sender<SessionCmd>,
+    worker: Option<JoinHandle<()>>,
+    last_lang: String,
+}
+
+impl Drop for TinyAsrSession {
+    fn drop(&mut self) {
+        if let Some(handle) = self.worker.take() {
+            let (reply_tx, _reply_rx) = mpsc::channel();
+            let _ = self.tx.send(SessionCmd::Finish(reply_tx));
+            let _ = handle.join();
+        }
+    }
+}
+
+impl AsrSession for TinyAsrSession {
+    fn push(&mut self, audio_16k: &[f32]) -> Result<Vec<StreamUpdate>> {
+        if audio_16k.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(SessionCmd::Push(audio_16k.to_vec(), reply_tx))
+            .map_err(|_| DictateError::Model("ASR session worker exited".to_string()))?;
+        let (updates, lang) = reply_rx
+            .recv()
+            .map_err(|_| DictateError::Model("ASR session worker dropped reply".to_string()))?;
+        self.last_lang = lang;
+        Ok(updates)
+    }
+
+    fn finish(&mut self) -> Result<Vec<StreamUpdate>> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self.tx.send(SessionCmd::Finish(reply_tx)).is_err() {
+            return Ok(Vec::new());
+        }
+        let (updates, lang) = reply_rx
+            .recv()
+            .map_err(|_| DictateError::Model("ASR session worker dropped reply".to_string()))?;
+        self.last_lang = lang;
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+        Ok(updates)
+    }
+
+    fn language(&self) -> String {
+        self.last_lang.clone()
+    }
+}
+
+fn map_events(events: Vec<tinyasr::Event>) -> Vec<StreamUpdate> {
+    let mut out = Vec::new();
+    for ev in events {
+        match ev {
+            tinyasr::Event::Partial { open, tail } => {
+                let mut combined = open;
+                combined.extend(tail);
+                out.push(StreamUpdate::Partial(format_words(&combined)));
+            }
+            tinyasr::Event::Commit(words) | tinyasr::Event::Replace(words) => {
+                let text = format_words(&words);
+                if !text.is_empty() {
+                    out.push(StreamUpdate::Commit(text));
+                }
+            }
+            tinyasr::Event::Language(lang) => {
+                out.push(StreamUpdate::Language(lang));
+            }
+            tinyasr::Event::Eou { .. } => {}
+        }
+    }
+    out
 }
 
 fn apply_session_events(events: Vec<tinyasr::Event>, committed: &mut Vec<tinyasr::Word>) {

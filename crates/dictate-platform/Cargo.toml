@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 dictate-core = { path = "../dictate-core" }
+serde.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

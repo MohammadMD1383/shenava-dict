@@ -67,8 +67,10 @@ pub struct AsrConfig {
     pub model: String,
     /// Allowed languages, e.g. ["fa", "en"] or ["fa"]
     pub languages: Vec<String>,
-    /// "full" (highest accuracy, default) or "streaming"
+    /// "full" or "streaming" (live typing with autocorrect)
     pub mode: AsrMode,
+    /// Interval (ms) between live streaming audio chunks
+    pub stream_interval_ms: u64,
     /// Beam width for full-context pass (1 = greedy, 4 = default)
     pub beam: usize,
     /// Worker threads for tinyasr (0 = auto-detect up to 2)
@@ -84,7 +86,8 @@ impl Default for AsrConfig {
         Self {
             model: "shenava-rizeh-v1.5".to_string(),
             languages: vec!["fa".to_string(), "en".to_string()],
-            mode: AsrMode::Full,
+            mode: AsrMode::Streaming,
+            stream_interval_ms: 160,
             beam: 4,
             threads: 2,
             idle_unload_secs: 300,
@@ -125,7 +128,7 @@ impl PasteShortcut {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InjectorConfig {
-    /// "auto", "uinput", "portal", "wtype", "xdotool", or "clipboard"
+    /// "auto", "ibus", "uinput", "portal", "wtype", "xdotool", or "clipboard"
     pub backend: String,
     /// Paste keystroke used by uinput/portal/xdotool ("shift+insert", "ctrl+v", "ctrl+shift+v")
     pub paste_shortcut: String,
@@ -238,8 +241,10 @@ max_duration_secs = 60
 model = "shenava-rizeh-v1.5"
 # Allowed languages in priority order
 languages = ["fa", "en"]
-# "full" (best accuracy) or "streaming"
-mode = "full"
+# "streaming" (live typing + autocorrect while holding) or "full" (transcribe on release)
+mode = "streaming"
+# Interval (ms) between live streaming audio chunks
+stream_interval_ms = 160
 # Beam width for full-context pass (1 = greedy, 4 = default)
 beam = 4
 # Worker threads (0 = auto)
@@ -254,7 +259,7 @@ append_space = false
 device = ""
 
 [injector]
-# "auto", "uinput", "portal", "wtype", "xdotool", or "clipboard"
+# "auto" (prefers IBus direct typing, then uinput/portal fallback), "ibus", "uinput", "portal", "wtype", "xdotool", or "clipboard"
 backend = "auto"
 # "shift+insert" works in Kitty/terminals AND GNOME/Qt/browsers
 paste_shortcut = "shift+insert"
@@ -381,6 +386,21 @@ impl KeyTrigger {
         let mut v = self.modifiers.clone();
         v.push(self.key);
         v
+    }
+
+    pub fn is_bare_modifier(&self) -> bool {
+        self.modifiers.is_empty()
+            && matches!(
+                self.key,
+                KeyName::LeftCtrl
+                    | KeyName::RightCtrl
+                    | KeyName::LeftShift
+                    | KeyName::RightShift
+                    | KeyName::LeftAlt
+                    | KeyName::RightAlt
+                    | KeyName::LeftSuper
+                    | KeyName::RightSuper
+            )
     }
 }
 

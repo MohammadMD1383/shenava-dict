@@ -460,6 +460,7 @@ dependencies = [
  "dictate-core",
  "evdev",
  "nix 0.29.0",
+ "serde",
  "tokio",
  "tracing",
  "zbus",

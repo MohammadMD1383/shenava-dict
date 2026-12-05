@@ -12,6 +12,7 @@ use crate::resample::{TARGET_SAMPLE_RATE, downmix_to_mono, resample_linear};
 
 enum Cmd {
     Start(Sender<Result<()>>),
+    Drain(Sender<Result<Vec<f32>>>),
     Stop(Sender<Result<Vec<f32>>>),
     DeviceInfo(Sender<Result<AudioDeviceInfo>>),
     Shutdown,
@@ -62,6 +63,16 @@ impl AudioCapture for CpalAudioCapture {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.tx
             .send(Cmd::Start(reply_tx))
+            .map_err(|_| DictateError::Audio("audio worker stopped".to_string()))?;
+        reply_rx
+            .recv()
+            .map_err(|_| DictateError::Audio("audio worker dropped reply".to_string()))?
+    }
+
+    fn drain_chunk(&mut self) -> Result<Vec<f32>> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(Cmd::Drain(reply_tx))
             .map_err(|_| DictateError::Audio("audio worker stopped".to_string()))?;
         reply_rx
             .recv()
@@ -146,6 +157,24 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
                     Err(e) => {
                         let _ = reply.send(Err(e));
                     }
+                }
+            }
+            Cmd::Drain(reply) => {
+                if let Some(stream) = active.as_ref() {
+                    let raw = match stream.buffer.lock() {
+                        Ok(mut g) => std::mem::take(&mut *g),
+                        Err(p) => std::mem::take(&mut *p.into_inner()),
+                    };
+                    if raw.is_empty() {
+                        let _ = reply.send(Ok(Vec::new()));
+                    } else {
+                        let mono = downmix_to_mono(&raw, stream.channels);
+                        let resampled =
+                            resample_linear(&mono, stream.sample_rate, TARGET_SAMPLE_RATE);
+                        let _ = reply.send(Ok(resampled));
+                    }
+                } else {
+                    let _ = reply.send(Ok(Vec::new()));
                 }
             }
             Cmd::Stop(reply) => {

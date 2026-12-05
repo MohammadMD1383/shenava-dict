@@ -27,6 +27,25 @@ impl TextInjector for WtypeInjector {
         "wtype"
     }
 
+    fn delete_chars(&mut self, count: usize) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        let mut cmd = Command::new("wtype");
+        for _ in 0..count {
+            cmd.args(["-k", "BackSpace"]);
+        }
+        let status = cmd
+            .status()
+            .map_err(|e| DictateError::Injector(format!("failed to run wtype: {e}")))?;
+        if !status.success() {
+            return Err(DictateError::Injector(format!(
+                "wtype exited with status {status}"
+            )));
+        }
+        Ok(())
+    }
+
     fn inject_text(&mut self, text: &str) -> Result<()> {
         let status = Command::new("wtype")
             .arg("--")
@@ -63,6 +82,28 @@ impl XdotoolInjector {
 impl TextInjector for XdotoolInjector {
     fn backend_name(&self) -> &'static str {
         "xdotool"
+    }
+
+    fn delete_chars(&mut self, count: usize) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        let status = Command::new("xdotool")
+            .args([
+                "key",
+                "--clearmodifiers",
+                "--repeat",
+                &count.to_string(),
+                "BackSpace",
+            ])
+            .status()
+            .map_err(|e| DictateError::Injector(format!("failed to run xdotool: {e}")))?;
+        if !status.success() {
+            return Err(DictateError::Injector(format!(
+                "xdotool exited with status {status}"
+            )));
+        }
+        Ok(())
     }
 
     fn inject_text(&mut self, text: &str) -> Result<()> {

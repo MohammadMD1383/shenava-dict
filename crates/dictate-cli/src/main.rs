@@ -141,6 +141,7 @@ fn cmd_daemon(cfg_path: &PathBuf) -> Result<()> {
         injector_backend = injector.backend_name(),
         audio_device = %audio_info.name,
         model = %config.asr.model,
+        mode = ?config.asr.mode,
         languages = ?config.asr.languages,
         "shenava-dict daemon starting"
     );
@@ -420,8 +421,10 @@ fn cmd_test_inject(cfg_path: &PathBuf, text: &str, delay_ms: u64) -> Result<()> 
         injector.backend_name()
     );
     std::thread::sleep(Duration::from_millis(delay_ms));
+    injector.begin_session()?;
     injector.inject_text(text)?;
-    // Allow delayed clipboard restore thread to finish before process exits
+    injector.end_session()?;
+    // Allow delayed clipboard restore thread (if fallback was used) to finish before exit
     std::thread::sleep(Duration::from_millis(config.injector.restore_delay_ms + 100));
     println!("Injected.");
     Ok(())

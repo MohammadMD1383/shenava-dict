@@ -9,8 +9,9 @@ Lightweight, fully offline, press-and-hold speech-to-text service for Linux (wit
   - Microphone stream is opened **only** while the hotkey is held, then immediately closed.
   - Model can auto-unload from RAM after configurable idle timeout (`idle_unload_secs = 300`).
   - Zero-CPU polling (`nix::poll` / `tokio` D-Bus signals) while waiting for hotkey.
-- **Works in any input box**: Kitty & terminals, GNOME/GTK apps, Qt apps, browsers, Electron apps.
-- **Configurable press-and-hold hotkey**: Supports single keys (`F9`, `RightAlt`, `RightCtrl`, `Pause`) and combos (`Super+Space`, `Ctrl+Alt+D`).
+- **Works in any input box without touching your clipboard**: Direct UTF-8 typing via a dynamic **IBus** engine (with live underlined preedit & autocorrect in Kitty, GNOME/GTK, Qt, and browsers), plus automatic `uinput` / `RemoteDesktop` portal / `wtype` / `xdotool` fallback for non-IME apps.
+- **Live streaming & autocorrect**: Types words as you speak while holding the key, and automatically updates/corrects earlier words in-place as `tinyasr` refines context.
+- **Configurable press-and-hold hotkey**: Supports single keys (`RightAlt`, `F9`, `RightCtrl`, `Pause`) and combos (`Super+Space`, `Ctrl+Alt+D`).
 - **Multiplatform workspace**:
   - `dictate-core`: OS-agnostic config, `AsrEngine`, `AudioCapture`, `HotkeyListener`, `TextInjector` traits, model manager, and state machine.
   - `dictate-audio`: Cross-platform `cpal` audio capture + linear resampling.
@@ -46,14 +47,15 @@ Config lives at `~/.config/shenava-dict/config.toml` (auto-created on first run)
 ```toml
 [hotkey]
 backend = "auto"
-key = "F9" # or "RightAlt", "Super+Space", etc.
+key = "RightAlt" # requires `scripts/install-udev.sh` on Wayland; or use "F9" / "Super+Space"
 min_hold_ms = 200
 max_duration_secs = 60
 
 [asr]
 model = "shenava-rizeh-v1.5"
 languages = ["fa", "en"]
-mode = "full"
+mode = "streaming" # or "full"
+stream_interval_ms = 160
 beam = 4
 threads = 2
 idle_unload_secs = 300
