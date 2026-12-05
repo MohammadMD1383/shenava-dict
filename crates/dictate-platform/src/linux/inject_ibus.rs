@@ -3,11 +3,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dictate_core::{DictateError, Result, TextInjector};
 #[cfg(test)]
 use serde::Serialize;
+use tokio::sync::Notify;
 use zbus::Connection;
 use zbus::object_server::SignalEmitter;
 #[cfg(test)]
@@ -123,7 +124,8 @@ struct ShenavaFactory;
 
 #[zbus::interface(name = "org.freedesktop.IBus.Factory")]
 impl ShenavaFactory {
-    async fn create_engine(&self, _name: &str) -> zbus::fdo::Result<OwnedObjectPath> {
+    async fn create_engine(&self, name: &str) -> zbus::fdo::Result<OwnedObjectPath> {
+        tracing::debug!(name = %name, "IBus CreateEngine");
         OwnedObjectPath::try_from(IBUS_ENGINE_PATH)
             .map_err(|e| zbus::fdo::Error::Failed(format!("invalid engine path: {e}")))
     }
@@ -131,6 +133,7 @@ impl ShenavaFactory {
 
 struct ShenavaEngine {
     focused: Arc<AtomicBool>,
+    focus_notify: Arc<Notify>,
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine")]
@@ -140,26 +143,35 @@ impl ShenavaEngine {
     }
 
     async fn enable(&self) {
+        tracing::debug!("IBus Enable");
         self.focused.store(true, Ordering::SeqCst);
+        self.focus_notify.notify_one();
     }
 
     async fn disable(&self) {
+        tracing::debug!("IBus Disable");
         self.focused.store(false, Ordering::SeqCst);
     }
 
     async fn focus_in(&self) {
+        tracing::debug!("IBus FocusIn");
         self.focused.store(true, Ordering::SeqCst);
+        self.focus_notify.notify_one();
     }
 
-    async fn focus_in_id(&self, _object_path: &str, _client: &str) {
+    async fn focus_in_id(&self, object_path: &str, client: &str) {
+        tracing::debug!(object_path = %object_path, client = %client, "IBus FocusInId");
         self.focused.store(true, Ordering::SeqCst);
+        self.focus_notify.notify_one();
     }
 
     async fn focus_out(&self) {
+        tracing::debug!("IBus FocusOut");
         self.focused.store(false, Ordering::SeqCst);
     }
 
-    async fn focus_out_id(&self, _object_path: &str) {
+    async fn focus_out_id(&self, object_path: &str) {
+        tracing::debug!(object_path = %object_path, "IBus FocusOutId");
         self.focused.store(false, Ordering::SeqCst);
     }
 
@@ -327,6 +339,7 @@ pub struct IBusInjector {
     rt: tokio::runtime::Runtime,
     conn: Connection,
     focused: Arc<AtomicBool>,
+    focus_notify: Arc<Notify>,
     prev_engine: Option<String>,
     in_session: bool,
     using_ibus_for_session: bool,
@@ -340,12 +353,14 @@ impl IBusInjector {
 
     pub fn new(fallback: Option<Box<dyn TextInjector>>) -> Result<Self> {
         let addr = discover_ibus_address()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .map_err(|e| DictateError::Injector(format!("tokio runtime error: {e}")))?;
 
         let focused = Arc::new(AtomicBool::new(false));
+        let focus_notify = Arc::new(Notify::new());
         let conn = rt.block_on(async {
             let conn = zbus::connection::Builder::address(addr.as_str())
                 .map_err(|e| DictateError::Injector(format!("invalid IBus address: {e}")))?
@@ -357,6 +372,7 @@ impl IBusInjector {
                     IBUS_ENGINE_PATH,
                     ShenavaEngine {
                         focused: Arc::clone(&focused),
+                        focus_notify: Arc::clone(&focus_notify),
                     },
                 )
                 .map_err(|e| DictateError::Injector(format!("IBus Engine serve failed: {e}")))?
@@ -420,6 +436,7 @@ impl IBusInjector {
             rt,
             conn,
             focused,
+            focus_notify,
             prev_engine: None,
             in_session: false,
             using_ibus_for_session: false,
@@ -524,16 +541,26 @@ impl TextInjector for IBusInjector {
             return Err(e);
         }
 
-        let deadline = Instant::now() + Duration::from_millis(120);
-        while Instant::now() < deadline {
-            if self.focused.load(Ordering::SeqCst) {
-                self.using_ibus_for_session = true;
-                return Ok(());
+        let got_focus = self.rt.block_on(async {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+            loop {
+                if self.focused.load(Ordering::SeqCst) {
+                    return true;
+                }
+                if tokio::time::timeout_at(deadline, self.focus_notify.notified())
+                    .await
+                    .is_err()
+                {
+                    return self.focused.load(Ordering::SeqCst);
+                }
             }
-            std::thread::sleep(Duration::from_millis(5));
+        });
+        if got_focus {
+            self.using_ibus_for_session = true;
+            return Ok(());
         }
 
-        tracing::debug!("IBus engine did not receive FocusIn within 120ms; using fallback");
+        tracing::debug!("IBus engine did not receive FocusIn within 150ms; using fallback");
         self.restore_prev_engine();
         if let Some(fb) = self.fallback.as_mut() {
             fb.begin_session()

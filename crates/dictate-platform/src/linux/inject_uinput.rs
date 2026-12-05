@@ -53,18 +53,36 @@ impl UinputInjector {
 
     fn emit_paste(&mut self) -> Result<()> {
         let (mods, key) = paste_shortcut_keys(self.shortcut);
-        let mut events = Vec::with_capacity(mods.len() * 2 + 2);
-        for &m in mods {
-            events.push(InputEvent::new(EventType::KEY, m.0, 1));
-        }
-        events.push(InputEvent::new(EventType::KEY, key.0, 1));
-        events.push(InputEvent::new(EventType::KEY, key.0, 0));
-        for &m in mods.iter().rev() {
-            events.push(InputEvent::new(EventType::KEY, m.0, 0));
+        let pause = Duration::from_millis(5);
+        if !mods.is_empty() {
+            let press_mods: Vec<InputEvent> = mods
+                .iter()
+                .map(|&m| InputEvent::new(EventType::KEY, m.0, 1))
+                .collect();
+            self.device
+                .emit(&press_mods)
+                .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
+            std::thread::sleep(pause);
         }
         self.device
-            .emit(&events)
-            .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))
+            .emit(&[InputEvent::new(EventType::KEY, key.0, 1)])
+            .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
+        std::thread::sleep(pause);
+        self.device
+            .emit(&[InputEvent::new(EventType::KEY, key.0, 0)])
+            .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
+        if !mods.is_empty() {
+            std::thread::sleep(pause);
+            let release_mods: Vec<InputEvent> = mods
+                .iter()
+                .rev()
+                .map(|&m| InputEvent::new(EventType::KEY, m.0, 0))
+                .collect();
+            self.device
+                .emit(&release_mods)
+                .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
+        }
+        Ok(())
     }
 }
 
@@ -74,14 +92,16 @@ impl TextInjector for UinputInjector {
     }
 
     fn delete_chars(&mut self, count: usize) -> Result<()> {
+        let pause = Duration::from_millis(3);
         for _ in 0..count {
-            let events = [
-                InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 1),
-                InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 0),
-            ];
             self.device
-                .emit(&events)
+                .emit(&[InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 1)])
                 .map_err(|e| DictateError::Injector(format!("uinput backspace failed: {e}")))?;
+            std::thread::sleep(pause);
+            self.device
+                .emit(&[InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 0)])
+                .map_err(|e| DictateError::Injector(format!("uinput backspace failed: {e}")))?;
+            std::thread::sleep(pause);
         }
         Ok(())
     }
