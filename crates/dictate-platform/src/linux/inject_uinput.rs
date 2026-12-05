@@ -1,0 +1,91 @@
+use std::fs::OpenOptions;
+use std::time::Duration;
+
+use dictate_core::{DictateError, InjectorConfig, PasteShortcut, Result, TextInjector};
+use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
+use evdev::{AttributeSet, EventType, InputEvent, Key};
+
+use crate::linux::clipboard;
+use crate::linux::hotkey_evdev::VIRTUAL_KBD_NAME;
+use crate::linux::keymap::paste_shortcut_keys;
+
+pub struct UinputInjector {
+    device: VirtualDevice,
+    shortcut: PasteShortcut,
+    restore_clipboard: bool,
+    paste_delay: Duration,
+    restore_delay: Duration,
+}
+
+impl UinputInjector {
+    pub fn is_available() -> bool {
+        OpenOptions::new().write(true).open("/dev/uinput").is_ok()
+    }
+
+    pub fn new(config: &InjectorConfig) -> Result<Self> {
+        let shortcut = PasteShortcut::parse(&config.paste_shortcut)?;
+        let mut keys = AttributeSet::<Key>::new();
+        keys.insert(Key::KEY_LEFTSHIFT);
+        keys.insert(Key::KEY_LEFTCTRL);
+        keys.insert(Key::KEY_INSERT);
+        keys.insert(Key::KEY_V);
+
+        let device = VirtualDeviceBuilder::new()
+            .map_err(|e| DictateError::Injector(format!("failed to open /dev/uinput: {e}")))?
+            .name(VIRTUAL_KBD_NAME)
+            .with_keys(&keys)
+            .map_err(|e| DictateError::Injector(format!("uinput with_keys failed: {e}")))?
+            .build()
+            .map_err(|e| DictateError::Injector(format!("uinput build failed: {e}")))?;
+
+        // Give udev/libinput/Mutter time to register the virtual keyboard once at startup
+        std::thread::sleep(Duration::from_millis(120));
+
+        Ok(Self {
+            device,
+            shortcut,
+            restore_clipboard: config.restore_clipboard,
+            paste_delay: Duration::from_millis(config.paste_delay_ms),
+            restore_delay: Duration::from_millis(config.restore_delay_ms),
+        })
+    }
+
+    fn emit_paste(&mut self) -> Result<()> {
+        let (mods, key) = paste_shortcut_keys(self.shortcut);
+        let mut events = Vec::with_capacity(mods.len() * 2 + 2);
+        for &m in mods {
+            events.push(InputEvent::new(EventType::KEY, m.0, 1));
+        }
+        events.push(InputEvent::new(EventType::KEY, key.0, 1));
+        events.push(InputEvent::new(EventType::KEY, key.0, 0));
+        for &m in mods.iter().rev() {
+            events.push(InputEvent::new(EventType::KEY, m.0, 0));
+        }
+        self.device
+            .emit(&events)
+            .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))
+    }
+}
+
+impl TextInjector for UinputInjector {
+    fn backend_name(&self) -> &'static str {
+        "uinput"
+    }
+
+    fn inject_text(&mut self, text: &str) -> Result<()> {
+        let snapshot = if self.restore_clipboard {
+            Some(clipboard::capture_snapshot())
+        } else {
+            None
+        };
+
+        let generation = clipboard::set_text_both(text)?;
+        std::thread::sleep(self.paste_delay);
+        self.emit_paste()?;
+
+        if let Some(snap) = snapshot {
+            clipboard::schedule_restore(snap, generation, self.restore_delay);
+        }
+        Ok(())
+    }
+}

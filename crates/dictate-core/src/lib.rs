@@ -1,0 +1,16 @@
+pub mod asr;
+pub mod config;
+pub mod controller;
+pub mod error;
+pub mod model_manager;
+pub mod traits;
+
+pub use asr::TinyAsrEngine;
+pub use config::{AsrMode, Config, InjectorConfig, KeyName, KeyTrigger, PasteShortcut};
+pub use controller::DictationController;
+pub use error::{DictateError, Result};
+pub use model_manager::{ModelPaths, ModelPreset};
+pub use traits::{
+    AsrEngine, AudioCapture, AudioDeviceInfo, HotkeyEvent, HotkeyListener, Notifier,
+    TextInjector, Transcript,
+};

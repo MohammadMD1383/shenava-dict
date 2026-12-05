@@ -1,0 +1,16 @@
+[Unit]
+Description=Shenava Dictation (Offline Persian/English Speech-to-Text)
+After=graphical-session.target pipewire.service xdg-desktop-portal.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/shenava-dict daemon
+Restart=on-failure
+RestartSec=3
+Nice=5
+MemoryHigh=128M
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,15 @@
+[package]
+name = "dictate-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dictate-core = { path = "../dictate-core" }
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev.workspace = true
+nix.workspace = true
+zbus.workspace = true
+tokio.workspace = true

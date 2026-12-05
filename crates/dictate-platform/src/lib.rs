@@ -1,0 +1,90 @@
+use std::sync::Arc;
+
+use dictate_core::{Config, HotkeyListener, Notifier, Result, TextInjector};
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+
+#[cfg(target_os = "windows")]
+pub mod windows;
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+
+#[derive(Debug, Clone)]
+pub struct DiagnosticItem {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+pub fn create_hotkey_listener(config: &Config) -> Result<Box<dyn HotkeyListener>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_hotkey_listener(config)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::create_hotkey_listener(config)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::create_hotkey_listener(config)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = config;
+        Err(dictate_core::DictateError::Unsupported(
+            "unsupported operating system".to_string(),
+        ))
+    }
+}
+
+pub fn create_text_injector(config: &Config) -> Result<Box<dyn TextInjector>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_text_injector(config)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::create_text_injector(config)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::create_text_injector(config)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = config;
+        Err(dictate_core::DictateError::Unsupported(
+            "unsupported operating system".to_string(),
+        ))
+    }
+}
+
+pub fn create_notifier(config: &Config) -> Arc<dyn Notifier> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_notifier(config)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = config;
+        Arc::new(dictate_core::traits::NullNotifier)
+    }
+}
+
+pub fn diagnose_platform() -> Vec<DiagnosticItem> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::diagnose_linux()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        vec![DiagnosticItem {
+            label: "Platform".to_string(),
+            ok: false,
+            detail: format!("{} backend not yet implemented", std::env::consts::OS),
+        }]
+    }
+}

@@ -1,0 +1,204 @@
+use std::collections::HashSet;
+use std::fs;
+use std::os::fd::{AsRawFd, BorrowedFd};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+
+use dictate_core::{DictateError, HotkeyEvent, HotkeyListener, KeyTrigger, Result};
+use evdev::{Device, EventType, InputEventKind, Key};
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+
+use crate::linux::keymap::key_name_to_evdev;
+
+pub const VIRTUAL_KBD_NAME: &str = "shenava-dict-virtual-keyboard";
+
+pub struct EvdevHotkeyListener {
+    trigger_key: Key,
+    trigger_modifiers: Vec<Key>,
+}
+
+impl EvdevHotkeyListener {
+    pub fn new(trigger: &KeyTrigger) -> Result<Self> {
+        let trigger_key = key_name_to_evdev(trigger.key);
+        let trigger_modifiers: Vec<Key> = trigger
+            .modifiers
+            .iter()
+            .map(|m| key_name_to_evdev(*m))
+            .collect();
+
+        let devices = open_keyboard_devices(trigger_key);
+        if devices.is_empty() {
+            return Err(DictateError::Hotkey(
+                "no readable keyboard devices in /dev/input/event* (user may need to be in 'input' group)"
+                    .to_string(),
+            ));
+        }
+        Ok(Self {
+            trigger_key,
+            trigger_modifiers,
+        })
+    }
+
+    pub fn has_readable_keyboards() -> bool {
+        !open_keyboard_devices(Key::KEY_ENTER).is_empty()
+    }
+}
+
+impl HotkeyListener for EvdevHotkeyListener {
+    fn backend_name(&self) -> &'static str {
+        "evdev"
+    }
+
+    fn run(self: Box<Self>, tx: Sender<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
+        let mut devices = open_keyboard_devices(self.trigger_key);
+        let mut held_keys: HashSet<Key> = HashSet::new();
+        let mut active = false;
+        let mut ticks_since_rescan = 0u32;
+
+        while !shutdown.load(Ordering::Relaxed) {
+            if devices.is_empty() || ticks_since_rescan >= 20 {
+                let fresh = open_keyboard_devices(self.trigger_key);
+                if fresh.len() != devices.len() {
+                    devices = fresh;
+                }
+                ticks_since_rescan = 0;
+            }
+
+            if devices.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                ticks_since_rescan += 1;
+                continue;
+            }
+
+            let mut poll_fds: Vec<PollFd<'_>> = devices
+                .iter()
+                .map(|(_, dev)| {
+                    // SAFETY: `dev` outlives `poll_fds` in this loop iteration.
+                    let fd = unsafe { BorrowedFd::borrow_raw(dev.as_raw_fd()) };
+                    PollFd::new(fd, PollFlags::POLLIN)
+                })
+                .collect();
+
+            match poll(&mut poll_fds, PollTimeout::from(1000_u16)) {
+                Ok(0) => {
+                    ticks_since_rescan += 1;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(nix::errno::Errno::EINTR) => continue,
+                Err(e) => {
+                    tracing::warn!("evdev poll error: {e}");
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            }
+
+            let mut need_rescan = false;
+            for (idx, (_, dev)) in devices.iter_mut().enumerate() {
+                let revents = poll_fds[idx].revents().unwrap_or(PollFlags::empty());
+                if revents.intersects(PollFlags::POLLERR | PollFlags::POLLHUP | PollFlags::POLLNVAL) {
+                    need_rescan = true;
+                    continue;
+                }
+                if !revents.contains(PollFlags::POLLIN) {
+                    continue;
+                }
+
+                match dev.fetch_events() {
+                    Ok(events) => {
+                        for ev in events {
+                            if let InputEventKind::Key(key) = ev.kind() {
+                                let value = ev.value();
+                                if value == 2 {
+                                    continue; // ignore key auto-repeat
+                                }
+                                if value == 1 {
+                                    held_keys.insert(key);
+                                } else if value == 0 {
+                                    held_keys.remove(&key);
+                                }
+
+                                let now_active = held_keys.contains(&self.trigger_key)
+                                    && self.trigger_modifiers.iter().all(|m| held_keys.contains(m));
+
+                                if now_active && !active {
+                                    active = true;
+                                    if tx.send(HotkeyEvent::Pressed).is_err() {
+                                        return Ok(());
+                                    }
+                                } else if !now_active && active {
+                                    active = false;
+                                    if tx.send(HotkeyEvent::Released).is_err() {
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => {
+                        tracing::debug!("evdev read error (device may have disconnected): {e}");
+                        need_rescan = true;
+                    }
+                }
+            }
+
+            if need_rescan {
+                devices = open_keyboard_devices(self.trigger_key);
+                held_keys.clear();
+                if active {
+                    active = false;
+                    let _ = tx.send(HotkeyEvent::Released);
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn open_keyboard_devices(target_key: Key) -> Vec<(PathBuf, Device)> {
+    let Ok(entries) = fs::read_dir("/dev/input") else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("event") {
+            continue;
+        }
+        let Ok(dev) = Device::open(&path) else {
+            continue;
+        };
+        if dev.name() == Some(VIRTUAL_KBD_NAME) {
+            continue;
+        }
+        if !dev.supported_events().contains(EventType::KEY) {
+            continue;
+        }
+        let Some(keys) = dev.supported_keys() else {
+            continue;
+        };
+        if !keys.contains(target_key) && !keys.contains(Key::KEY_ENTER) {
+            continue;
+        }
+        if set_nonblocking(dev.as_raw_fd()).is_ok() {
+            out.push((path, dev));
+        }
+    }
+    out
+}
+
+fn set_nonblocking(fd: i32) -> std::io::Result<()> {
+    let flags = fcntl(fd, FcntlArg::F_GETFL)?;
+    let new_flags = OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK;
+    fcntl(fd, FcntlArg::F_SETFL(new_flags))?;
+    Ok(())
+}
