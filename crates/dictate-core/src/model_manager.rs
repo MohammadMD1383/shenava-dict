@@ -79,20 +79,32 @@ pub fn find_preset(name: &str) -> Option<&'static ModelPreset> {
     PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
 }
 
+pub const SYSTEM_MODELS_DIRS: &[&str] = &[
+    "/usr/local/share/shenava-dict/models",
+    "/usr/share/shenava-dict/models",
+];
+
 pub fn resolve_model_paths(spec: &str) -> Result<ModelPaths> {
-    let dir = models_dir()?;
+    let user_dir = models_dir()?;
+    let mut search_dirs = vec![user_dir.clone()];
+    for sys_dir in SYSTEM_MODELS_DIRS {
+        search_dirs.push(PathBuf::from(sys_dir));
+    }
+
     if let Some(preset) = find_preset(spec) {
-        let asr = dir.join(preset.asr.filename);
-        let vad = dir.join(preset.vad.filename);
-        if !asr.exists() || !vad.exists() {
-            return Err(DictateError::Model(format!(
-                "model '{}' not found in {} — run `shenava-dict setup` or `shenava-dict model download {}`",
-                preset.name,
-                dir.display(),
-                preset.name
-            )));
+        for dir in &search_dirs {
+            let asr = dir.join(preset.asr.filename);
+            let vad = dir.join(preset.vad.filename);
+            if asr.exists() && vad.exists() {
+                return Ok(ModelPaths { asr, vad });
+            }
         }
-        return Ok(ModelPaths { asr, vad });
+        return Err(DictateError::Model(format!(
+            "model '{}' not found in {} or system dirs — run `shenava-dict setup` or `shenava-dict model download {}`",
+            preset.name,
+            user_dir.display(),
+            preset.name
+        )));
     }
 
     let asr_path = PathBuf::from(spec);
@@ -105,25 +117,39 @@ pub fn resolve_model_paths(spec: &str) -> Result<ModelPaths> {
         .parent()
         .map(|p| p.join("silero_vad.onnx"))
         .filter(|p| p.exists());
-    let vad = sibling_vad.unwrap_or_else(|| dir.join("silero_vad.onnx"));
+    let vad = sibling_vad
+        .or_else(|| {
+            search_dirs
+                .iter()
+                .map(|d| d.join("silero_vad.onnx"))
+                .find(|p| p.exists())
+        })
+        .unwrap_or_else(|| user_dir.join("silero_vad.onnx"));
     if !vad.exists() {
         return Err(DictateError::Model(format!(
             "silero_vad.onnx not found alongside {} or in {}",
             asr_path.display(),
-            dir.display()
+            user_dir.display()
         )));
     }
     Ok(ModelPaths { asr: asr_path, vad })
 }
 
-pub fn download_preset<F>(name: &str, mut on_progress: F) -> Result<ModelPaths>
+pub fn download_preset<F>(name: &str, on_progress: F) -> Result<ModelPaths>
+where
+    F: FnMut(&str, u64, u64),
+{
+    let dir = models_dir()?;
+    download_preset_to(name, &dir, on_progress)
+}
+
+pub fn download_preset_to<F>(name: &str, dir: &Path, mut on_progress: F) -> Result<ModelPaths>
 where
     F: FnMut(&str, u64, u64),
 {
     let preset = find_preset(name)
         .ok_or_else(|| DictateError::Model(format!("unknown model preset '{name}'")))?;
-    let dir = models_dir()?;
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
 
     let asr_path = dir.join(preset.asr.filename);
     let vad_path = dir.join(preset.vad.filename);

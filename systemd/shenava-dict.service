@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/shenava-dict daemon
+ExecStart=/usr/local/bin/shenava-dict daemon
 Restart=on-failure
 RestartSec=3
 Nice=5

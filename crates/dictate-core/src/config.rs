@@ -46,7 +46,7 @@ impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
             backend: "auto".to_string(),
-            key: "F9".to_string(),
+            key: "RightAlt".to_string(),
             min_hold_ms: 200,
             max_duration_secs: 60,
         }
@@ -196,6 +196,16 @@ impl Config {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
+            let sys_cfg = Path::new("/etc/shenava-dict/config.toml");
+            if sys_cfg.exists() && path != sys_cfg {
+                let raw = fs::read_to_string(sys_cfg)?;
+                let cfg: Config = toml::from_str(&raw).map_err(|e| {
+                    DictateError::Config(format!("invalid system config at {}: {e}", sys_cfg.display()))
+                })?;
+                cfg.validate()?;
+                fs::write(path, raw)?;
+                return Ok(cfg);
+            }
             fs::write(path, Self::default_toml_documented())?;
             return Ok(Self::default());
         }
@@ -229,8 +239,8 @@ impl Config {
 [hotkey]
 # "auto", "evdev" (requires input group), or "portal" (GNOME/KDE Wayland GlobalShortcuts)
 backend = "auto"
-# Key or combo to press-and-hold: "F9", "RightAlt", "RightCtrl", "Pause", "Super+Space", "Ctrl+Alt+D"
-key = "F9"
+# Key or combo to press-and-hold: "RightAlt", "F9", "RightCtrl", "Pause", "Super+Space", "Ctrl+Alt+D"
+key = "RightAlt"
 # Ignore taps shorter than this (ms)
 min_hold_ms = 200
 # Safety cap on a single recording (seconds)
@@ -440,7 +450,7 @@ mod tests {
     fn parses_documented_default_toml() {
         let cfg: Config = toml::from_str(Config::default_toml_documented()).unwrap();
         cfg.validate().unwrap();
-        assert_eq!(cfg.hotkey.key, "F9");
+        assert_eq!(cfg.hotkey.key, "RightAlt");
         assert_eq!(cfg.asr.model, "shenava-rizeh-v1.5");
         assert_eq!(cfg.asr.languages, vec!["fa", "en"]);
     }

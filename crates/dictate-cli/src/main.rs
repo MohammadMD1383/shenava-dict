@@ -11,7 +11,9 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use dictate_audio::CpalAudioCapture;
 use dictate_audio::resample::read_wav_16k_mono;
-use dictate_core::model_manager::{PRESETS, download_preset, models_dir, resolve_model_paths};
+use dictate_core::model_manager::{
+    PRESETS, download_preset, download_preset_to, models_dir, resolve_model_paths,
+};
 use dictate_core::{AsrEngine, AudioCapture, Config, DictationController, TinyAsrEngine};
 use tracing_subscriber::EnvFilter;
 
@@ -80,6 +82,9 @@ enum ModelAction {
     Download {
         #[arg(default_value = "shenava-rizeh-v1.5")]
         preset: String,
+        /// Target directory for downloaded models (defaults to user data dir)
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
     Path,
 }
@@ -329,8 +334,8 @@ fn cmd_model(action: ModelAction) -> Result<()> {
                 println!("{}: {}", p.name, p.description);
             }
         }
-        ModelAction::Download { preset } => {
-            let paths = download_preset(&preset, |file, done, total| {
+        ModelAction::Download { preset, dir } => {
+            let mut on_prog = |file: &str, done: u64, total: u64| {
                 let pct = if total > 0 {
                     (done as f64 / total as f64) * 100.0
                 } else {
@@ -338,7 +343,11 @@ fn cmd_model(action: ModelAction) -> Result<()> {
                 };
                 print!("\r  {file}: {pct:.0}%");
                 let _ = io::stdout().flush();
-            })?;
+            };
+            let paths = match dir {
+                Some(d) => download_preset_to(&preset, &d, &mut on_prog)?,
+                None => download_preset(&preset, &mut on_prog)?,
+            };
             println!("\nDownloaded:\n  {}\n  {}", paths.asr.display(), paths.vad.display());
         }
         ModelAction::Path => {

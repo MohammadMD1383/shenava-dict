@@ -20,6 +20,16 @@ pub fn next_token(prefix: &str) -> String {
 }
 
 pub fn ensure_desktop_file() -> Result<PathBuf> {
+    let sys_candidates = [
+        PathBuf::from(format!("/usr/local/share/applications/{PORTAL_APP_ID}.desktop")),
+        PathBuf::from(format!("/usr/share/applications/{PORTAL_APP_ID}.desktop")),
+    ];
+    for p in sys_candidates {
+        if p.exists() {
+            return Ok(p);
+        }
+    }
+
     let data_home = std::env::var("XDG_DATA_HOME")
         .ok()
         .filter(|s| !s.is_empty())
