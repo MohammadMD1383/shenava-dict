@@ -5,6 +5,7 @@ members = [
     "crates/dictate-audio",
     "crates/dictate-platform",
     "crates/dictate-cli",
+    "crates/dictate-gui",
 ]
 
 [workspace.package]
@@ -31,6 +32,7 @@ cpal = "0.15"
 hound = "3.5"
 clap = { version = "4", features = ["derive"] }
 ctrlc = "3"
+gpui = "0.2"
 
 # Linux-only dependencies
 evdev = "0.12"
@@ -43,3 +45,6 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+xattr = { path = "patches/xattr" }

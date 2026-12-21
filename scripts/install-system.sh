@@ -8,15 +8,20 @@ fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_SRC="$ROOT_DIR/target/release/shenava-dict"
+GUI_SRC="$ROOT_DIR/target/release/shenava-dict-gui"
 TARGET_USER="${SUDO_USER:-$USER}"
 
 if [[ ! -x "$BIN_SRC" ]]; then
     echo "Release binary not found at $BIN_SRC"
-    echo "Build it first as your normal user: cargo build --release -p dictate-cli"
+    echo "Build it first as your normal user: cargo build --release --workspace"
     exit 1
 fi
 
 install -Dm 0755 "$BIN_SRC" /usr/local/bin/shenava-dict
+if [[ -x "$GUI_SRC" ]]; then
+    install -Dm 0755 "$GUI_SRC" /usr/local/bin/shenava-dict-gui
+    install -Dm 0644 "$ROOT_DIR/desktop/io.github.shenavadict.Settings.desktop" /usr/local/share/applications/io.github.shenavadict.Settings.desktop
+fi
 install -Dm 0644 "$ROOT_DIR/systemd/shenava-dict.service" /usr/local/lib/systemd/user/shenava-dict.service
 
 install -d -m 0755 /usr/local/share/applications

@@ -1,0 +1,19 @@
+[package]
+name = "dictate-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shenava-dict-gui"
+path = "src/main.rs"
+
+[dependencies]
+dictate-core = { path = "../dictate-core" }
+dictate-audio = { path = "../dictate-audio" }
+dictate-platform = { path = "../dictate-platform" }
+gpui.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

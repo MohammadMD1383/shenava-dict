@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{DictateError, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub hotkey: HotkeyConfig,
@@ -29,7 +29,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyConfig {
     /// "auto", "evdev", or "portal"
@@ -38,7 +38,7 @@ pub struct HotkeyConfig {
     pub key: String,
     /// Minimum hold duration (ms) to avoid accidental taps
     pub min_hold_ms: u64,
-    /// Maximum single recording duration (seconds)
+    /// Maximum single recording duration in seconds (0 = unlimited)
     pub max_duration_secs: u64,
 }
 
@@ -48,7 +48,7 @@ impl Default for HotkeyConfig {
             backend: "auto".to_string(),
             key: "RightAlt".to_string(),
             min_hold_ms: 200,
-            max_duration_secs: 60,
+            max_duration_secs: 0,
         }
     }
 }
@@ -60,7 +60,7 @@ pub enum AsrMode {
     Streaming,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AsrConfig {
     /// Model preset name (e.g. "shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
@@ -96,7 +96,7 @@ impl Default for AsrConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     /// Substring of input device name, or "" for system default
@@ -125,7 +125,7 @@ impl PasteShortcut {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InjectorConfig {
     /// "auto", "ibus", "uinput", "portal", "wtype", "xdotool", or "clipboard"
@@ -152,7 +152,7 @@ impl Default for InjectorConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationConfig {
     pub enabled: bool,
@@ -217,10 +217,140 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        let hk_backend = self.hotkey.backend.trim().to_ascii_lowercase();
+        if !matches!(hk_backend.as_str(), "auto" | "evdev" | "portal") {
+            return Err(DictateError::Config(format!(
+                "unknown hotkey.backend '{}' (expected auto, evdev, or portal)",
+                self.hotkey.backend
+            )));
+        }
         KeyTrigger::parse(&self.hotkey.key)?;
-        PasteShortcut::parse(&self.injector.paste_shortcut)?;
+
+        if self.asr.languages.is_empty()
+            || self.asr.languages.iter().any(|l| l.trim().is_empty())
+        {
+            return Err(DictateError::Config(
+                "asr.languages must contain at least one non-empty language code".to_string(),
+            ));
+        }
         if self.asr.beam == 0 {
             return Err(DictateError::Config("asr.beam must be >= 1".to_string()));
+        }
+        if !(40..=1000).contains(&self.asr.stream_interval_ms) {
+            return Err(DictateError::Config(
+                "asr.stream_interval_ms must be between 40 and 1000".to_string(),
+            ));
+        }
+
+        let inj_backend = self.injector.backend.trim().to_ascii_lowercase();
+        if !matches!(
+            inj_backend.as_str(),
+            "auto" | "ibus" | "uinput" | "portal" | "wtype" | "xdotool" | "clipboard"
+        ) {
+            return Err(DictateError::Config(format!(
+                "unknown injector.backend '{}'",
+                self.injector.backend
+            )));
+        }
+        PasteShortcut::parse(&self.injector.paste_shortcut)?;
+        Ok(())
+    }
+
+    pub fn to_toml_documented(&self) -> Result<String> {
+        let toml_str = |s: &str| toml::Value::String(s.to_string()).to_string();
+        let mode_str = match self.asr.mode {
+            AsrMode::Streaming => "streaming",
+            AsrMode::Full => "full",
+        };
+        let langs_array = self
+            .asr
+            .languages
+            .iter()
+            .map(|l| toml_str(l))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        Ok(format!(
+            "# shenava-dict configuration\n\n\
+             [hotkey]\n\
+             # \"auto\", \"evdev\" (requires input group), or \"portal\" (GNOME/KDE Wayland GlobalShortcuts)\n\
+             backend = {}\n\
+             # Key or combo to press-and-hold: \"RightAlt\", \"F9\", \"RightCtrl\", \"Pause\", \"Super+Space\", \"Ctrl+Alt+D\"\n\
+             key = {}\n\
+             # Ignore taps shorter than this (ms)\n\
+             min_hold_ms = {}\n\
+             # Safety cap on a single recording in seconds (0 = unlimited)\n\
+             max_duration_secs = {}\n\n\
+             [asr]\n\
+             # Model preset (\"shenava-rizeh-v1.5\") or path to a .tzf / .tzf.gz file\n\
+             model = {}\n\
+             # Allowed languages in priority order\n\
+             languages = [{}]\n\
+             # \"streaming\" (live typing + autocorrect while holding) or \"full\" (transcribe on release)\n\
+             mode = {}\n\
+             # Interval (ms) between live streaming audio chunks\n\
+             stream_interval_ms = {}\n\
+             # Beam width for full-context pass (1 = greedy, 4 = default)\n\
+             beam = {}\n\
+             # Worker threads (0 = auto)\n\
+             threads = {}\n\
+             # Unload model from RAM after N seconds idle (0 = keep loaded)\n\
+             idle_unload_secs = {}\n\
+             # Append a trailing space after each dictated utterance\n\
+             append_space = {}\n\n\
+             [audio]\n\
+             # Substring of input device name, or \"\" for system default\n\
+             device = {}\n\n\
+             [injector]\n\
+             # \"auto\" (prefers IBus direct typing, then uinput/portal fallback), \"ibus\", \"uinput\", \"portal\", \"wtype\", \"xdotool\", or \"clipboard\"\n\
+             backend = {}\n\
+             # \"shift+insert\" works in Kitty/terminals AND GNOME/Qt/browsers\n\
+             paste_shortcut = {}\n\
+             restore_clipboard = {}\n\
+             paste_delay_ms = {}\n\
+             restore_delay_ms = {}\n\n\
+             [notifications]\n\
+             enabled = {}\n\
+             show_recording_status = {}\n",
+            toml_str(&self.hotkey.backend),
+            toml_str(&self.hotkey.key),
+            self.hotkey.min_hold_ms,
+            self.hotkey.max_duration_secs,
+            toml_str(&self.asr.model),
+            langs_array,
+            toml_str(mode_str),
+            self.asr.stream_interval_ms,
+            self.asr.beam,
+            self.asr.threads,
+            self.asr.idle_unload_secs,
+            self.asr.append_space,
+            toml_str(&self.audio.device),
+            toml_str(&self.injector.backend),
+            toml_str(&self.injector.paste_shortcut),
+            self.injector.restore_clipboard,
+            self.injector.paste_delay_ms,
+            self.injector.restore_delay_ms,
+            self.notifications.enabled,
+            self.notifications.show_recording_status,
+        ))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let content = self.to_toml_documented()?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml");
+        let tmp_name = format!(".{file_name}.tmp.{}", std::process::id());
+        let tmp_path = path.with_file_name(tmp_name);
+        fs::write(&tmp_path, content)?;
+        if let Err(e) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e.into());
         }
         Ok(())
     }
@@ -243,8 +373,8 @@ backend = "auto"
 key = "RightAlt"
 # Ignore taps shorter than this (ms)
 min_hold_ms = 200
-# Safety cap on a single recording (seconds)
-max_duration_secs = 60
+# Safety cap on a single recording in seconds (0 = unlimited)
+max_duration_secs = 0
 
 [asr]
 # Model preset ("shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
@@ -363,6 +493,41 @@ impl KeyName {
             _ => Err(DictateError::Config(format!("unknown key name '{token}'"))),
         }
     }
+
+    pub fn canonical_name(&self) -> String {
+        match self {
+            Self::LeftCtrl => "Ctrl".to_string(),
+            Self::RightCtrl => "RightCtrl".to_string(),
+            Self::LeftShift => "Shift".to_string(),
+            Self::RightShift => "RightShift".to_string(),
+            Self::LeftAlt => "Alt".to_string(),
+            Self::RightAlt => "RightAlt".to_string(),
+            Self::LeftSuper => "Super".to_string(),
+            Self::RightSuper => "RightSuper".to_string(),
+            Self::CapsLock => "CapsLock".to_string(),
+            Self::ScrollLock => "ScrollLock".to_string(),
+            Self::Pause => "Pause".to_string(),
+            Self::Insert => "Insert".to_string(),
+            Self::Space => "Space".to_string(),
+            Self::Enter => "Enter".to_string(),
+            Self::Tab => "Tab".to_string(),
+            Self::Escape => "Escape".to_string(),
+            Self::F1 => "F1".to_string(),
+            Self::F2 => "F2".to_string(),
+            Self::F3 => "F3".to_string(),
+            Self::F4 => "F4".to_string(),
+            Self::F5 => "F5".to_string(),
+            Self::F6 => "F6".to_string(),
+            Self::F7 => "F7".to_string(),
+            Self::F8 => "F8".to_string(),
+            Self::F9 => "F9".to_string(),
+            Self::F10 => "F10".to_string(),
+            Self::F11 => "F11".to_string(),
+            Self::F12 => "F12".to_string(),
+            Self::Letter(c) => c.to_ascii_uppercase().to_string(),
+            Self::Digit(d) => d.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -412,6 +577,16 @@ impl KeyTrigger {
                     | KeyName::RightSuper
             )
     }
+
+    pub fn to_config_string(&self) -> String {
+        let mut parts: Vec<String> = self
+            .modifiers
+            .iter()
+            .map(KeyName::canonical_name)
+            .collect();
+        parts.push(self.key.canonical_name());
+        parts.join("+")
+    }
 }
 
 impl fmt::Display for KeyTrigger {
@@ -451,7 +626,81 @@ mod tests {
         let cfg: Config = toml::from_str(Config::default_toml_documented()).unwrap();
         cfg.validate().unwrap();
         assert_eq!(cfg.hotkey.key, "RightAlt");
+        assert_eq!(cfg.hotkey.max_duration_secs, 0);
         assert_eq!(cfg.asr.model, "shenava-rizeh-v1.5");
         assert_eq!(cfg.asr.languages, vec!["fa", "en"]);
+        assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn key_trigger_round_trip() {
+        for spec in ["RightAlt", "RightCtrl", "F9", "Ctrl+Alt+D", "Super+Space"] {
+            let parsed = KeyTrigger::parse(spec).unwrap();
+            let s = parsed.to_config_string();
+            assert_eq!(s, spec);
+            assert_eq!(KeyTrigger::parse(&s).unwrap(), parsed);
+        }
+    }
+
+    #[test]
+    fn config_save_and_reload_round_trip() {
+        let dir = std::env::temp_dir().join(format!("shenava_cfg_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+
+        let mut cfg = Config::default();
+        cfg.hotkey.backend = "evdev".to_string();
+        cfg.hotkey.key = "Super+Space".to_string();
+        cfg.hotkey.min_hold_ms = 120;
+        cfg.hotkey.max_duration_secs = 90;
+        cfg.asr.model = r#"C:\models\"custom"\model.tzf"#.to_string();
+        cfg.asr.languages = vec!["en".to_string(), "fa".to_string()];
+        cfg.asr.mode = AsrMode::Full;
+        cfg.asr.stream_interval_ms = 200;
+        cfg.asr.beam = 6;
+        cfg.asr.threads = 4;
+        cfg.asr.idle_unload_secs = 0;
+        cfg.asr.append_space = true;
+        cfg.audio.device = "USB \"Studio\" Mic".to_string();
+        cfg.injector.backend = "ibus".to_string();
+        cfg.injector.paste_shortcut = "ctrl+shift+v".to_string();
+        cfg.injector.restore_clipboard = false;
+        cfg.injector.paste_delay_ms = 45;
+        cfg.injector.restore_delay_ms = 300;
+        cfg.notifications.enabled = false;
+        cfg.notifications.show_recording_status = true;
+
+        cfg.save(&path).unwrap();
+        let reloaded = Config::load_or_create(&path).unwrap();
+        assert_eq!(reloaded, cfg);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_validate_rejects_invalid_values() {
+        let mut cfg = Config::default();
+        cfg.asr.languages.clear();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.hotkey.backend = "bogus".to_string();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.injector.backend = "bogus".to_string();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.asr.beam = 0;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.asr.stream_interval_ms = 20;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.hotkey.key = "NotARealKey".to_string();
+        assert!(cfg.validate().is_err());
     }
 }

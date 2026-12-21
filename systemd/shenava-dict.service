@@ -9,7 +9,7 @@ ExecStart=/usr/local/bin/shenava-dict daemon
 Restart=on-failure
 RestartSec=3
 Nice=5
-MemoryHigh=128M
+MemoryHigh=512M
 Environment=RUST_LOG=info
 
 [Install]

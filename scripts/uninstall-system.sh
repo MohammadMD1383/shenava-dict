@@ -7,8 +7,10 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 rm -f /usr/local/bin/shenava-dict
+rm -f /usr/local/bin/shenava-dict-gui
 rm -f /usr/local/lib/systemd/user/shenava-dict.service
 rm -f /usr/local/share/applications/io.github.shenavadict.Daemon.desktop
+rm -f /usr/local/share/applications/io.github.shenavadict.Settings.desktop
 rm -rf /usr/local/share/shenava-dict
 rm -rf /etc/shenava-dict
 rm -f /etc/udev/rules.d/99-shenava-dict-uinput.rules

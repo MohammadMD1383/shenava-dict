@@ -71,7 +71,8 @@ impl DictationController {
     pub fn run(&mut self, rx: Receiver<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
         let mut state = State::Idle;
         let min_hold = Duration::from_millis(self.config.hotkey.min_hold_ms);
-        let max_duration = Duration::from_secs(self.config.hotkey.max_duration_secs.max(1));
+        let max_duration = (self.config.hotkey.max_duration_secs > 0)
+            .then(|| Duration::from_secs(self.config.hotkey.max_duration_secs));
         let idle_unload = Duration::from_secs(self.config.asr.idle_unload_secs);
         let stream_interval =
             Duration::from_millis(self.config.asr.stream_interval_ms.clamp(40, 1000));
@@ -90,30 +91,36 @@ impl DictationController {
                     last_poll,
                 } => {
                     let elapsed = started_at.elapsed();
-                    if elapsed >= max_duration {
+                    if let Some(max_dur) = max_duration
+                        && elapsed >= max_dur
+                    {
                         tracing::warn!("max recording duration reached; stopping capture");
                         let old = std::mem::replace(&mut state, State::Idle);
                         self.finish_state(old, min_hold);
                         continue;
                     }
-                    let remaining = max_duration - elapsed;
-                    if self.config.asr.mode == AsrMode::Streaming {
+                    let remaining = max_duration.map(|d| d - elapsed);
+                    let poll_wait = if self.config.asr.mode == AsrMode::Streaming {
                         if streaming.is_none() {
                             if elapsed >= min_hold {
-                                remaining.min(Duration::from_millis(5))
+                                Duration::from_millis(5)
                             } else {
-                                remaining.min(min_hold - elapsed)
+                                min_hold - elapsed
                             }
                         } else {
                             let since_poll = last_poll.elapsed();
                             if since_poll >= stream_interval {
-                                remaining.min(Duration::from_millis(5))
+                                Duration::from_millis(5)
                             } else {
-                                remaining.min(stream_interval - since_poll)
+                                stream_interval - since_poll
                             }
                         }
                     } else {
-                        remaining.min(Duration::from_millis(250))
+                        Duration::from_millis(250)
+                    };
+                    match remaining {
+                        Some(rem) => rem.min(poll_wait),
+                        None => poll_wait,
                     }
                 }
             };

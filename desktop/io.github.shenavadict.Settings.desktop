@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shenava Dictation Settings
+Comment=Configure offline Persian and English dictation service
+Exec=/usr/local/bin/shenava-dict-gui
+Icon=audio-input-microphone
+Terminal=false
+Categories=Settings;Utility;Accessibility;
+Keywords=dictation;speech;voice;persian;stt;shenava;
+StartupWMClass=io.github.shenavadict.Settings

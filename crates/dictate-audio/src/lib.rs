@@ -107,6 +107,35 @@ struct ActiveStream {
     channels: usize,
 }
 
+/// Enumerate available audio input devices, deduplicated by name while preserving order.
+pub fn list_input_devices() -> Result<Vec<AudioDeviceInfo>> {
+    let host = cpal::default_host();
+    let devices = host
+        .input_devices()
+        .map_err(|e| DictateError::Audio(format!("failed to enumerate input devices: {e}")))?;
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dev in devices {
+        let Ok(name) = dev.name() else {
+            continue;
+        };
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let (sample_rate, channels) = match dev.default_input_config() {
+            Ok(cfg) => (cfg.sample_rate().0, cfg.channels()),
+            Err(_) => (0, 0),
+        };
+        out.push(AudioDeviceInfo {
+            name,
+            sample_rate,
+            channels,
+        });
+    }
+    Ok(out)
+}
+
 fn select_device(filter: &str) -> Result<Device> {
     let host = cpal::default_host();
     if filter.trim().is_empty() {

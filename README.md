@@ -17,11 +17,12 @@ Lightweight, fully offline, press-and-hold speech-to-text service for Linux (wit
   - `dictate-audio`: Cross-platform `cpal` audio capture + linear resampling.
   - `dictate-platform`: Linux (`evdev`, `uinput`, XDG `GlobalShortcuts` & `RemoteDesktop` portals, `wl-copy`/`xclip`, `wtype`/`xdotool`) with Windows/macOS stubs ready to implement.
   - `dictate-cli`: `shenava-dict` daemon & CLI tools.
+  - `dictate-gui`: `shenava-dict-gui` GPU-accelerated (GPUI) settings & diagnostics app.
 
 ## Quick Start (Systemwide Install)
 
 ```bash
-cargo build --release -p dictate-cli
+cargo build --release --workspace
 sudo ./scripts/install-system.sh
 # Log out and back in so the `input` group applies for RightAlt, then:
 systemctl --user daemon-reload
@@ -50,6 +51,16 @@ systemctl --user enable --now shenava-dict.service
 
 ## Configuration
 
+You can configure everything graphically via **Shenava Dictation Settings** in your app launcher, or run:
+
+```bash
+shenava-dict gui
+# or directly:
+shenava-dict-gui
+```
+
+The GUI lets you manage the systemd user service (start/stop/restart/auto-start & logs), record a press-and-hold hotkey interactively, download/verify models, pick a microphone, test live dictation, and inspect diagnostics.
+
 Config lives at `~/.config/shenava-dict/config.toml` (auto-created on first run):
 
 ```toml
@@ -57,7 +68,7 @@ Config lives at `~/.config/shenava-dict/config.toml` (auto-created on first run)
 backend = "auto"
 key = "RightAlt" # requires `scripts/install-udev.sh` on Wayland; or use "F9" / "Super+Space"
 min_hold_ms = 200
-max_duration_secs = 60
+max_duration_secs = 0 # 0 = unlimited
 
 [asr]
 model = "shenava-rizeh-v1.5"

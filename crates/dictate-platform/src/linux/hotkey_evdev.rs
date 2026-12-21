@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use dictate_core::{DictateError, HotkeyEvent, HotkeyListener, KeyTrigger, Result};
+use dictate_core::{DictateError, HotkeyEvent, HotkeyListener, KeyName, KeyTrigger, Result};
 use evdev::{Device, EventType, InputEventKind, Key};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
-use crate::linux::keymap::key_name_to_evdev;
+use crate::linux::keymap::{evdev_to_key_name, key_name_to_evdev};
 
 pub const VIRTUAL_KBD_NAME: &str = "shenava-dict-virtual-keyboard";
 
@@ -201,4 +201,104 @@ fn set_nonblocking(fd: i32) -> std::io::Result<()> {
     let new_flags = OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK;
     fcntl(fd, FcntlArg::F_SETFL(new_flags))?;
     Ok(())
+}
+
+fn is_modifier_key(k: KeyName) -> bool {
+    matches!(
+        k,
+        KeyName::LeftCtrl
+            | KeyName::RightCtrl
+            | KeyName::LeftShift
+            | KeyName::RightShift
+            | KeyName::LeftAlt
+            | KeyName::RightAlt
+            | KeyName::LeftSuper
+            | KeyName::RightSuper
+    )
+}
+
+fn modifier_sort_order(k: KeyName) -> u8 {
+    match k {
+        KeyName::LeftCtrl | KeyName::RightCtrl => 0,
+        KeyName::LeftAlt | KeyName::RightAlt => 1,
+        KeyName::LeftShift | KeyName::RightShift => 2,
+        KeyName::LeftSuper | KeyName::RightSuper => 3,
+        _ => 4,
+    }
+}
+
+/// Captures the next key press or modifier-only tap from `/dev/input/event*`.
+/// Returns `Ok(None)` if no readable keyboards exist, `Escape` is pressed, or `cancel` is set.
+pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>> {
+    let mut devices = open_keyboard_devices(Key::KEY_ENTER);
+    if devices.is_empty() {
+        return Ok(None);
+    }
+
+    let mut held_modifiers: HashSet<KeyName> = HashSet::new();
+
+    while !cancel.load(Ordering::Relaxed) {
+        let mut poll_fds: Vec<PollFd<'_>> = devices
+            .iter()
+            .map(|(_, dev)| {
+                // SAFETY: `dev` outlives `poll_fds` in this loop iteration.
+                let fd = unsafe { BorrowedFd::borrow_raw(dev.as_raw_fd()) };
+                PollFd::new(fd, PollFlags::POLLIN)
+            })
+            .collect();
+
+        match poll(&mut poll_fds, PollTimeout::from(100_u16)) {
+            Ok(0) => continue,
+            Ok(_) => {}
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(e) => {
+                return Err(DictateError::Hotkey(format!("evdev capture poll error: {e}")));
+            }
+        }
+
+        for (idx, (_, dev)) in devices.iter_mut().enumerate() {
+            let revents = poll_fds[idx].revents().unwrap_or(PollFlags::empty());
+            if !revents.contains(PollFlags::POLLIN) {
+                continue;
+            }
+            if let Ok(events) = dev.fetch_events() {
+                for ev in events {
+                    if let InputEventKind::Key(key) = ev.kind() {
+                        let value = ev.value();
+                        if value == 2 {
+                            continue;
+                        }
+                        let Some(kname) = evdev_to_key_name(key) else {
+                            continue;
+                        };
+                        if value == 1 {
+                            if kname == KeyName::Escape && held_modifiers.is_empty() {
+                                return Ok(None);
+                            }
+                            if is_modifier_key(kname) {
+                                held_modifiers.insert(kname);
+                            } else {
+                                let mut mods: Vec<KeyName> = held_modifiers.iter().copied().collect();
+                                mods.sort_by_key(|m| modifier_sort_order(*m));
+                                return Ok(Some(KeyTrigger {
+                                    modifiers: mods,
+                                    key: kname,
+                                }));
+                            }
+                        } else if value == 0 && is_modifier_key(kname) {
+                            held_modifiers.remove(&kname);
+                            if held_modifiers.is_empty() {
+                                return Ok(Some(KeyTrigger {
+                                    modifiers: Vec::new(),
+                                    key: kname,
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }

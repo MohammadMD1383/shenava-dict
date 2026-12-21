@@ -55,6 +55,8 @@ enum Commands {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Open the graphical configuration tool
+    Gui,
     /// Transcribe a WAV file using the configured tinyasr model
     TestFile {
         path: PathBuf,
@@ -104,6 +106,7 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let explicit_cfg = cli.config.clone();
     let cfg_path = match cli.config {
         Some(p) => p,
         None => Config::default_path()?,
@@ -118,6 +121,7 @@ fn main() -> Result<()> {
         Commands::Doctor => cmd_doctor(&cfg_path),
         Commands::Model { action } => cmd_model(action),
         Commands::Config { action } => cmd_config(&cfg_path, action),
+        Commands::Gui => cmd_gui(explicit_cfg.as_ref()),
         Commands::TestFile { path, lang } => cmd_test_file(&cfg_path, &path, lang),
         Commands::TestMic { seconds, lang } => cmd_test_mic(&cfg_path, seconds, lang),
         Commands::TestInject { text, delay_ms } => cmd_test_inject(&cfg_path, &text, delay_ms),
@@ -259,7 +263,7 @@ fn install_systemd_user_service() -> Result<()> {
          Restart=on-failure\n\
          RestartSec=3\n\
          Nice=5\n\
-         MemoryHigh=128M\n\
+         MemoryHigh=512M\n\
          Environment=RUST_LOG=info\n\
          \n\
          [Install]\n\
@@ -369,6 +373,27 @@ fn cmd_config(cfg_path: &PathBuf, action: ConfigAction) -> Result<()> {
             println!("{}", fs::read_to_string(cfg_path)?);
         }
     }
+    Ok(())
+}
+
+fn cmd_gui(explicit_cfg: Option<&PathBuf>) -> Result<()> {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| dir.join("shenava-dict-gui")))
+        .filter(|p| p.is_file());
+
+    let bin = sibling.unwrap_or_else(|| PathBuf::from("shenava-dict-gui"));
+    let mut cmd = Command::new(&bin);
+    if let Some(cfg) = explicit_cfg {
+        cmd.arg("--config").arg(cfg);
+    }
+
+    cmd.spawn().with_context(|| {
+        format!(
+            "failed to launch '{}' (build with `cargo build --release --workspace` or install shenava-dict-gui)",
+            bin.display()
+        )
+    })?;
     Ok(())
 }
 
