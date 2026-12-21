@@ -4,9 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use dictate_core::{DictateError, HotkeyEvent, HotkeyListener, KeyTrigger, Result};
-use zbus::Connection;
 use zbus::export::ordered_stream::OrderedStreamExt;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::linux::keymap::trigger_to_portal_string;
 use crate::linux::portal_common::{
@@ -77,9 +76,9 @@ impl HotkeyListener for PortalHotkeyListener {
             let session_token = next_token("gs_sess");
             let req_token = next_token("gs_create");
             let results = call_portal_request(&conn, &req_token, |tok| {
-                let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-                opts.insert("handle_token", Value::from(tok));
-                opts.insert("session_handle_token", Value::from(session_token.as_str()));
+                let mut opts: HashMap<&str, Variant<'_>> = HashMap::new();
+                opts.insert("handle_token", Variant::from(tok));
+                opts.insert("session_handle_token", Variant::from(session_token.as_str()));
                 let p = proxy.clone();
                 async move { p.call("CreateSession", &(opts,)).await }
             })
@@ -96,17 +95,17 @@ impl HotkeyListener for PortalHotkeyListener {
                 .map_err(|e| DictateError::Hotkey(format!("invalid session_handle: {e}")))?;
 
             let bind_token = next_token("gs_bind");
-            let shortcuts: Vec<(&str, HashMap<&str, Value<'_>>)> = vec![(
+            let shortcuts: Vec<(&str, HashMap<&str, Variant<'_>>)> = vec![(
                 SHORTCUT_ID,
                 HashMap::from([
-                    ("description", Value::from("Hold to dictate speech")),
-                    ("preferred_trigger", Value::from(self.preferred_trigger.as_str())),
+                    ("description", Variant::from("Hold to dictate speech")),
+                    ("preferred_trigger", Variant::from(self.preferred_trigger.as_str())),
                 ]),
             )];
 
             call_portal_request(&conn, &bind_token, |tok| {
-                let opts: HashMap<&str, Value<'_>> =
-                    HashMap::from([("handle_token", Value::from(tok))]);
+                let opts: HashMap<&str, Variant<'_>> =
+                    HashMap::from([("handle_token", Variant::from(tok))]);
                 let p = proxy.clone();
                 let sp = session_path.clone();
                 async move { p.call("BindShortcuts", &(sp, shortcuts, "", opts)).await }
@@ -123,7 +122,7 @@ impl HotkeyListener for PortalHotkeyListener {
                 tokio::select! {
                     maybe_msg = activated.next() => {
                         let Some(msg) = maybe_msg else { break; };
-                        if let Ok((sess, id, _ts, _opts)) = msg.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, zbus::zvariant::OwnedValue>)>()
+                        if let Ok((sess, id, _ts, _opts)) = msg.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedVariant>)>()
                             && sess.as_str() == session_handle
                             && id == SHORTCUT_ID
                             && !is_pressed
@@ -136,7 +135,7 @@ impl HotkeyListener for PortalHotkeyListener {
                     }
                     maybe_msg = deactivated.next() => {
                         let Some(msg) = maybe_msg else { break; };
-                        if let Ok((sess, id, _ts, _opts)) = msg.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, zbus::zvariant::OwnedValue>)>()
+                        if let Ok((sess, id, _ts, _opts)) = msg.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedVariant>)>()
                             && sess.as_str() == session_handle
                             && id == SHORTCUT_ID
                             && is_pressed

@@ -117,14 +117,15 @@ pub fn list_input_devices() -> Result<Vec<AudioDeviceInfo>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for dev in devices {
-        let Ok(name) = dev.name() else {
+        let Ok(desc) = dev.description() else {
             continue;
         };
+        let name = desc.name().to_string();
         if !seen.insert(name.clone()) {
             continue;
         }
         let (sample_rate, channels) = match dev.default_input_config() {
-            Ok(cfg) => (cfg.sample_rate().0, cfg.channels()),
+            Ok(cfg) => (cfg.sample_rate(), cfg.channels()),
             Err(_) => (0, 0),
         };
         out.push(AudioDeviceInfo {
@@ -148,8 +149,8 @@ fn select_device(filter: &str) -> Result<Device> {
         .input_devices()
         .map_err(|e| DictateError::Audio(format!("failed to enumerate input devices: {e}")))?;
     for dev in devices {
-        if let Ok(name) = dev.name()
-            && name.to_ascii_lowercase().contains(&needle)
+        if let Ok(desc) = dev.description()
+            && desc.name().to_ascii_lowercase().contains(&needle)
         {
             return Ok(dev);
         }
@@ -225,13 +226,16 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
             }
             Cmd::DeviceInfo(reply) => {
                 let res = select_device(&device_filter).and_then(|dev| {
-                    let name = dev.name().unwrap_or_else(|_| "unknown".to_string());
+                    let name = dev
+                        .description()
+                        .map(|d| d.name().to_string())
+                        .unwrap_or_else(|_| "unknown".to_string());
                     let cfg = dev.default_input_config().map_err(|e| {
                         DictateError::Audio(format!("failed to query input config: {e}"))
                     })?;
                     Ok(AudioDeviceInfo {
                         name,
-                        sample_rate: cfg.sample_rate().0,
+                        sample_rate: cfg.sample_rate(),
                         channels: cfg.channels(),
                     })
                 });
@@ -259,29 +263,29 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
         for range in ranges {
             if range.channels() == 1
                 && range.sample_format() == sample_format
-                && range.min_sample_rate().0 <= TARGET_SAMPLE_RATE
-                && range.max_sample_rate().0 >= TARGET_SAMPLE_RATE
+                && range.min_sample_rate() <= TARGET_SAMPLE_RATE
+                && range.max_sample_rate() >= TARGET_SAMPLE_RATE
             {
-                stream_cfg = range.with_sample_rate(cpal::SampleRate(TARGET_SAMPLE_RATE)).into();
+                stream_cfg = range.with_sample_rate(TARGET_SAMPLE_RATE).into();
                 break;
             }
         }
     }
 
-    let sample_rate = stream_cfg.sample_rate.0;
+    let sample_rate = stream_cfg.sample_rate;
     let channels = stream_cfg.channels as usize;
     let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
         sample_rate as usize * channels * 4,
     )));
     let buf_clone = Arc::clone(&buffer);
 
-    let err_fn = |err: cpal::StreamError| {
+    let err_fn = |err: cpal::Error| {
         tracing::error!("cpal input stream error: {err}");
     };
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_input_stream(
-            &stream_cfg,
+            stream_cfg,
             move |data: &[f32], _| {
                 if let Ok(mut g) = buf_clone.lock() {
                     g.extend_from_slice(data);
@@ -291,7 +295,7 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
             None,
         ),
         SampleFormat::I16 => device.build_input_stream(
-            &stream_cfg,
+            stream_cfg,
             move |data: &[i16], _| {
                 if let Ok(mut g) = buf_clone.lock() {
                     g.extend(data.iter().map(|&s| s as f32 / i16::MAX as f32));
@@ -301,7 +305,7 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
             None,
         ),
         SampleFormat::U16 => device.build_input_stream(
-            &stream_cfg,
+            stream_cfg,
             move |data: &[u16], _| {
                 if let Ok(mut g) = buf_clone.lock() {
                     g.extend(

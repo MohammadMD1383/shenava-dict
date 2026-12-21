@@ -9,11 +9,10 @@ use dictate_core::{DictateError, Result, TextInjector};
 #[cfg(test)]
 use serde::Serialize;
 use tokio::sync::Notify;
-use zbus::Connection;
 use zbus::object_server::SignalEmitter;
 #[cfg(test)]
-use zbus::zvariant::Type;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, StructureBuilder, Value};
+use zbus::Type;
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Structure, Variant};
 
 const IBUS_BUS_NAME: &str = "org.freedesktop.IBus.Shenava";
 const IBUS_ENGINE_NAME: &str = "shenava";
@@ -24,7 +23,7 @@ const IBUS_FACTORY_PATH: &str = "/org/freedesktop/IBus/Factory";
 #[derive(Serialize, Type)]
 struct IBusEngineDesc<'a>(
     &'a str,                  // "IBusEngineDesc"
-    HashMap<&'a str, Value<'a>>,
+    HashMap<&'a str, Variant<'a>>,
     &'a str,                  // name
     &'a str,                  // longname
     &'a str,                  // description
@@ -48,7 +47,7 @@ struct IBusEngineDesc<'a>(
 #[derive(Serialize, Type)]
 struct IBusComponent<'a>(
     &'a str,                  // "IBusComponent"
-    HashMap<&'a str, Value<'a>>,
+    HashMap<&'a str, Variant<'a>>,
     &'a str,                  // name
     &'a str,                  // description
     &'a str,                  // version
@@ -57,15 +56,15 @@ struct IBusComponent<'a>(
     &'a str,                  // homepage
     &'a str,                  // textdomain
     &'a str,                  // exec
-    Vec<Value<'a>>,           // observed_paths
-    Vec<Value<'a>>,           // engines
+    Vec<Variant<'a>>,           // observed_paths
+    Vec<Variant<'a>>,           // engines
 );
 
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusAttribute<'a>(
     &'a str, // "IBusAttribute"
-    HashMap<&'a str, Value<'a>>,
+    HashMap<&'a str, Variant<'a>>,
     u32,     // type (1 = UNDERLINE)
     u32,     // value (1 = SINGLE)
     u32,     // start_index
@@ -76,48 +75,48 @@ struct IBusAttribute<'a>(
 #[derive(Serialize, Type)]
 struct IBusAttrList<'a>(
     &'a str,        // "IBusAttrList"
-    HashMap<&'a str, Value<'a>>,
-    Vec<Value<'a>>, // attributes
+    HashMap<&'a str, Variant<'a>>,
+    Vec<Variant<'a>>, // attributes
 );
 
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusText<'a>(
     &'a str,                  // "IBusText"
-    HashMap<&'a str, Value<'a>>,
+    HashMap<&'a str, Variant<'a>>,
     &'a str,                  // text
-    Value<'a>,                // attrs (IBusAttrList)
+    Variant<'a>,                // attrs (IBusAttrList)
 );
 
-fn make_ibus_text_owned(text: &str, underline: bool) -> Value<'static> {
+fn make_ibus_text_owned(text: &str, underline: bool) -> Variant<'static> {
     let char_len = text.chars().count() as u32;
-    let attrs: Vec<OwnedValue> = if underline && char_len > 0 {
+    let attrs: Vec<OwnedVariant> = if underline && char_len > 0 {
         let attr = (
             "IBusAttribute".to_string(),
-            HashMap::<String, OwnedValue>::new(),
+            HashMap::<String, OwnedVariant>::new(),
             1_u32,
             1_u32,
             0_u32,
             char_len,
         );
-        vec![OwnedValue::try_from(Value::from(attr)).expect("IBusAttribute OwnedValue")]
+        vec![OwnedVariant::try_from(Variant::from(attr)).expect("IBusAttribute OwnedVariant")]
     } else {
         Vec::new()
     };
     let attr_list = (
         "IBusAttrList".to_string(),
-        HashMap::<String, OwnedValue>::new(),
+        HashMap::<String, OwnedVariant>::new(),
         attrs,
     );
     let attr_list_val =
-        OwnedValue::try_from(Value::from(attr_list)).expect("IBusAttrList OwnedValue");
+        OwnedVariant::try_from(Variant::from(attr_list)).expect("IBusAttrList OwnedVariant");
     let ibus_text = (
         "IBusText".to_string(),
-        HashMap::<String, OwnedValue>::new(),
+        HashMap::<String, OwnedVariant>::new(),
         text.to_string(),
         attr_list_val,
     );
-    Value::from(ibus_text)
+    Variant::from(ibus_text)
 }
 
 struct ShenavaFactory;
@@ -178,7 +177,7 @@ impl ShenavaEngine {
     async fn reset(&self) {}
     async fn set_capabilities(&self, _caps: u32) {}
     async fn set_cursor_location(&self, _x: i32, _y: i32, _w: i32, _h: i32) {}
-    async fn set_surrounding_text(&self, _text: OwnedValue, _cursor_pos: u32, _anchor_pos: u32) {}
+    async fn set_surrounding_text(&self, _text: OwnedVariant, _cursor_pos: u32, _anchor_pos: u32) {}
     async fn property_activate(&self, _name: &str, _state: u32) {}
     async fn property_show(&self, _name: &str) {}
     async fn property_hide(&self, _name: &str) {}
@@ -189,12 +188,12 @@ impl ShenavaEngine {
     async fn candidate_clicked(&self, _index: u32, _button: u32, _state: u32) {}
 
     #[zbus(signal)]
-    async fn commit_text(emitter: &SignalEmitter<'_>, text: Value<'_>) -> zbus::Result<()>;
+    async fn commit_text(emitter: &SignalEmitter<'_>, text: Variant<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_preedit_text(
         emitter: &SignalEmitter<'_>,
-        text: Value<'_>,
+        text: Variant<'_>,
         cursor_pos: u32,
         visible: bool,
         mode: u32,
@@ -289,7 +288,6 @@ pub fn probe_ibus_connection() -> Result<String> {
         .map_err(|e| DictateError::Injector(format!("tokio error: {e}")))?;
     rt.block_on(async {
         let conn = zbus::connection::Builder::address(addr.as_str())
-            .map_err(|e| DictateError::Injector(format!("invalid IBus address: {e}")))?
             .build()
             .await
             .map_err(|e| DictateError::Injector(format!("failed to connect to IBus: {e}")))?;
@@ -307,15 +305,15 @@ async fn get_global_engine_name(conn: &Connection) -> Option<String> {
     )
     .await
     .ok()?;
-    let val: OwnedValue = proxy
+    let val: OwnedVariant = proxy
         .call("Get", &("org.freedesktop.IBus", "GlobalEngine"))
         .await
         .ok()?;
     // GlobalEngine is `v` wrapping `(sa{sv}ssssssssussssssss)` where field index 2 is `name`.
-    let inner = val.downcast_ref::<zbus::zvariant::Value>().ok()?;
-    if let Value::Structure(s) = inner {
+    let inner = val.downcast_ref::<Variant>().ok()?;
+    if let Variant::Structure(s) = inner {
         let fields = s.fields();
-        if let Some(Value::Str(name)) = fields.get(2) {
+        if let Some(Variant::Str(name)) = fields.get(2) {
             return Some(name.to_string());
         }
     }
@@ -363,11 +361,8 @@ impl IBusInjector {
         let focus_notify = Arc::new(Notify::new());
         let conn = rt.block_on(async {
             let conn = zbus::connection::Builder::address(addr.as_str())
-                .map_err(|e| DictateError::Injector(format!("invalid IBus address: {e}")))?
                 .name(IBUS_BUS_NAME)
-                .map_err(|e| DictateError::Injector(format!("IBus bus name failed: {e}")))?
                 .serve_at(IBUS_FACTORY_PATH, ShenavaFactory)
-                .map_err(|e| DictateError::Injector(format!("IBus Factory serve failed: {e}")))?
                 .serve_at(
                     IBUS_ENGINE_PATH,
                     ShenavaEngine {
@@ -375,14 +370,13 @@ impl IBusInjector {
                         focus_notify: Arc::clone(&focus_notify),
                     },
                 )
-                .map_err(|e| DictateError::Injector(format!("IBus Engine serve failed: {e}")))?
                 .build()
                 .await
                 .map_err(|e| DictateError::Injector(format!("IBus D-Bus connect failed: {e}")))?;
 
-            let desc = StructureBuilder::new()
+            let desc = Structure::builder()
                 .add_field("IBusEngineDesc")
-                .add_field(HashMap::<&str, Value<'_>>::new())
+                .add_field(HashMap::<&str, Variant<'_>>::new())
                 .add_field(IBUS_ENGINE_NAME)
                 .add_field("Shenava Dictation")
                 .add_field("Offline Persian and English speech-to-text")
@@ -403,9 +397,9 @@ impl IBusInjector {
                 .build()
                 .map_err(|e| DictateError::Injector(format!("IBusEngineDesc build failed: {e}")))?;
 
-            let comp = StructureBuilder::new()
+            let comp = Structure::builder()
                 .add_field("IBusComponent")
-                .add_field(HashMap::<&str, Value<'_>>::new())
+                .add_field(HashMap::<&str, Variant<'_>>::new())
                 .add_field(IBUS_BUS_NAME)
                 .add_field("Shenava Dictation")
                 .add_field("0.1.0")
@@ -414,8 +408,8 @@ impl IBusInjector {
                 .add_field("")
                 .add_field("")
                 .add_field("shenava")
-                .add_field(Vec::<Value<'_>>::new())
-                .add_field(vec![Value::Structure(desc)])
+                .add_field(Vec::<Variant<'_>>::new())
+                .add_field(vec![Variant::Structure(desc)])
                 .build()
                 .map_err(|e| DictateError::Injector(format!("IBusComponent build failed: {e}")))?;
 
@@ -424,7 +418,7 @@ impl IBusInjector {
                 "/org/freedesktop/IBus",
                 Some("org.freedesktop.IBus"),
                 "RegisterComponent",
-                &(Value::Structure(comp),),
+                &(Variant::Structure(comp),),
             )
             .await
             .map_err(|e| DictateError::Injector(format!("IBus RegisterComponent failed: {e}")))?;

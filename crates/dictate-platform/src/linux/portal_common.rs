@@ -4,9 +4,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dictate_core::{DictateError, Result};
-use zbus::Connection;
 use zbus::export::ordered_stream::OrderedStreamExt;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 pub const PORTAL_APP_ID: &str = "io.github.shenavadict.Daemon";
 pub const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
@@ -65,7 +64,7 @@ pub fn ensure_desktop_file() -> Result<PathBuf> {
 
 pub async fn register_host_app(conn: &Connection) {
     let _ = ensure_desktop_file();
-    let empty: HashMap<&str, Value<'_>> = HashMap::new();
+    let empty: HashMap<&str, Variant<'_>> = HashMap::new();
     let res = conn
         .call_method(
             Some(PORTAL_BUS),
@@ -92,7 +91,7 @@ pub async fn call_portal_request<F, Fut>(
     conn: &Connection,
     token: &str,
     call: F,
-) -> Result<HashMap<String, OwnedValue>>
+) -> Result<HashMap<String, OwnedVariant>>
 where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = zbus::Result<OwnedObjectPath>>,
@@ -121,7 +120,7 @@ where
         .map_err(|_| DictateError::Hotkey("portal request timed out".to_string()))?
         .ok_or_else(|| DictateError::Hotkey("portal Request.Response stream ended".to_string()))?;
 
-    let (code, results): (u32, HashMap<String, OwnedValue>) = msg
+    let (code, results): (u32, HashMap<String, OwnedVariant>) = msg
         .body()
         .deserialize()
         .map_err(|e| DictateError::Hotkey(format!("failed to decode Request.Response: {e}")))?;
@@ -156,7 +155,7 @@ pub fn has_portal_interface(interface: &str) -> bool {
         else {
             return false;
         };
-        let res: std::result::Result<OwnedValue, _> = proxy.call("Get", &(interface, "version")).await;
+        let res: std::result::Result<OwnedVariant, _> = proxy.call("Get", &(interface, "version")).await;
         res.is_ok()
     })
 }

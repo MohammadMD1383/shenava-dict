@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dictate_core::{DictateError, InjectorConfig, PasteShortcut, Result, TextInjector};
-use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{Connection, OwnedObjectPath, Variant};
 
 use crate::linux::clipboard;
 use crate::linux::keymap::paste_shortcut_keys;
@@ -65,10 +64,10 @@ impl TextInjector for PortalInjector {
 
     fn delete_chars(&mut self, count: usize) -> Result<()> {
         for _ in 0..count {
-            if let Err(e) = send_combo_once(&self.session, &[], evdev::Key::KEY_BACKSPACE) {
+            if let Err(e) = send_combo_once(&self.session, &[], evdev::KeyCode::KEY_BACKSPACE) {
                 tracing::warn!("RemoteDesktop backspace failed ({e}), reconnecting session");
                 self.session = open_remote_desktop_session()?;
-                send_combo_once(&self.session, &[], evdev::Key::KEY_BACKSPACE)?;
+                send_combo_once(&self.session, &[], evdev::KeyCode::KEY_BACKSPACE)?;
             }
         }
         Ok(())
@@ -94,8 +93,8 @@ impl TextInjector for PortalInjector {
 
 fn send_combo_once(
     sess: &PortalSession,
-    mods: &[evdev::Key],
-    key: evdev::Key,
+    mods: &[evdev::KeyCode],
+    key: evdev::KeyCode,
 ) -> Result<()> {
     sess.rt.block_on(async {
         let proxy = zbus::Proxy::new(
@@ -107,7 +106,7 @@ fn send_combo_once(
         .await
         .map_err(|e| DictateError::Injector(format!("RemoteDesktop proxy error: {e}")))?;
 
-        let empty: HashMap<&str, Value<'_>> = HashMap::new();
+        let empty: HashMap<&str, Variant<'_>> = HashMap::new();
         for &m in mods {
             proxy
                 .call::<_, _, ()>(
@@ -164,9 +163,9 @@ fn open_remote_desktop_session() -> Result<PortalSession> {
         let sess_tok = next_token("rd_sess");
         let create_tok = next_token("rd_create");
         let create_res = call_portal_request(&conn, &create_tok, |tok| {
-            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-            opts.insert("handle_token", Value::from(tok));
-            opts.insert("session_handle_token", Value::from(sess_tok.as_str()));
+            let mut opts: HashMap<&str, Variant<'_>> = HashMap::new();
+            opts.insert("handle_token", Variant::from(tok));
+            opts.insert("session_handle_token", Variant::from(sess_tok.as_str()));
             let p = proxy.clone();
             async move { p.call("CreateSession", &(opts,)).await }
         })
@@ -185,12 +184,12 @@ fn open_remote_desktop_session() -> Result<PortalSession> {
         let saved_token = read_restore_token();
         let select_tok = next_token("rd_sel");
         call_portal_request(&conn, &select_tok, |tok| {
-            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-            opts.insert("handle_token", Value::from(tok));
-            opts.insert("types", Value::from(1_u32)); // 1 = KEYBOARD
-            opts.insert("persist_mode", Value::from(2_u32)); // 2 = persist until revoked
+            let mut opts: HashMap<&str, Variant<'_>> = HashMap::new();
+            opts.insert("handle_token", Variant::from(tok));
+            opts.insert("types", Variant::from(1_u32)); // 1 = KEYBOARD
+            opts.insert("persist_mode", Variant::from(2_u32)); // 2 = persist until revoked
             if let Some(ref rt_str) = saved_token {
-                opts.insert("restore_token", Value::from(rt_str.as_str()));
+                opts.insert("restore_token", Variant::from(rt_str.as_str()));
             }
             let p = proxy.clone();
             let sp = session_path.clone();
@@ -201,8 +200,8 @@ fn open_remote_desktop_session() -> Result<PortalSession> {
 
         let start_tok = next_token("rd_start");
         let start_res = call_portal_request(&conn, &start_tok, |tok| {
-            let opts: HashMap<&str, Value<'_>> =
-                HashMap::from([("handle_token", Value::from(tok))]);
+            let opts: HashMap<&str, Variant<'_>> =
+                HashMap::from([("handle_token", Variant::from(tok))]);
             let p = proxy.clone();
             let sp = session_path.clone();
             async move { p.call("Start", &(sp, "", opts)).await }

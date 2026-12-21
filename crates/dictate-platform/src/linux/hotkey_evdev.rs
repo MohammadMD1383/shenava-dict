@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 use std::fs;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use dictate_core::{DictateError, HotkeyEvent, HotkeyListener, KeyName, KeyTrigger, Result};
-use evdev::{Device, EventType, InputEventKind, Key};
+use evdev::{Device, EventSummary, EventType, KeyCode};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
@@ -16,14 +16,14 @@ use crate::linux::keymap::{evdev_to_key_name, key_name_to_evdev};
 pub const VIRTUAL_KBD_NAME: &str = "shenava-dict-virtual-keyboard";
 
 pub struct EvdevHotkeyListener {
-    trigger_key: Key,
-    trigger_modifiers: Vec<Key>,
+    trigger_key: KeyCode,
+    trigger_modifiers: Vec<KeyCode>,
 }
 
 impl EvdevHotkeyListener {
     pub fn new(trigger: &KeyTrigger) -> Result<Self> {
         let trigger_key = key_name_to_evdev(trigger.key);
-        let trigger_modifiers: Vec<Key> = trigger
+        let trigger_modifiers: Vec<KeyCode> = trigger
             .modifiers
             .iter()
             .map(|m| key_name_to_evdev(*m))
@@ -43,7 +43,7 @@ impl EvdevHotkeyListener {
     }
 
     pub fn has_readable_keyboards() -> bool {
-        !open_keyboard_devices(Key::KEY_ENTER).is_empty()
+        !open_keyboard_devices(KeyCode::KEY_ENTER).is_empty()
     }
 }
 
@@ -54,7 +54,7 @@ impl HotkeyListener for EvdevHotkeyListener {
 
     fn run(self: Box<Self>, tx: Sender<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
         let mut devices = open_keyboard_devices(self.trigger_key);
-        let mut held_keys: HashSet<Key> = HashSet::new();
+        let mut held_keys: HashSet<KeyCode> = HashSet::new();
         let mut active = false;
         let mut ticks_since_rescan = 0u32;
 
@@ -110,8 +110,7 @@ impl HotkeyListener for EvdevHotkeyListener {
                 match dev.fetch_events() {
                     Ok(events) => {
                         for ev in events {
-                            if let InputEventKind::Key(key) = ev.kind() {
-                                let value = ev.value();
+                            if let EventSummary::Key(_, key, value) = ev.destructure() {
                                 if value == 2 {
                                     continue; // ignore key auto-repeat
                                 }
@@ -160,7 +159,7 @@ impl HotkeyListener for EvdevHotkeyListener {
     }
 }
 
-fn open_keyboard_devices(target_key: Key) -> Vec<(PathBuf, Device)> {
+fn open_keyboard_devices(target_key: KeyCode) -> Vec<(PathBuf, Device)> {
     let Ok(entries) = fs::read_dir("/dev/input") else {
         return Vec::new();
     };
@@ -186,17 +185,17 @@ fn open_keyboard_devices(target_key: Key) -> Vec<(PathBuf, Device)> {
         let Some(keys) = dev.supported_keys() else {
             continue;
         };
-        if !keys.contains(target_key) && !keys.contains(Key::KEY_ENTER) {
+        if !keys.contains(target_key) && !keys.contains(KeyCode::KEY_ENTER) {
             continue;
         }
-        if set_nonblocking(dev.as_raw_fd()).is_ok() {
+        if set_nonblocking(dev.as_fd()).is_ok() {
             out.push((path, dev));
         }
     }
     out
 }
 
-fn set_nonblocking(fd: i32) -> std::io::Result<()> {
+fn set_nonblocking(fd: BorrowedFd<'_>) -> std::io::Result<()> {
     let flags = fcntl(fd, FcntlArg::F_GETFL)?;
     let new_flags = OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK;
     fcntl(fd, FcntlArg::F_SETFL(new_flags))?;
@@ -230,7 +229,7 @@ fn modifier_sort_order(k: KeyName) -> u8 {
 /// Captures the next key press or modifier-only tap from `/dev/input/event*`.
 /// Returns `Ok(None)` if no readable keyboards exist, `Escape` is pressed, or `cancel` is set.
 pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>> {
-    let mut devices = open_keyboard_devices(Key::KEY_ENTER);
+    let mut devices = open_keyboard_devices(KeyCode::KEY_ENTER);
     if devices.is_empty() {
         return Ok(None);
     }
@@ -263,8 +262,7 @@ pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>
             }
             if let Ok(events) = dev.fetch_events() {
                 for ev in events {
-                    if let InputEventKind::Key(key) = ev.kind() {
-                        let value = ev.value();
+                    if let EventSummary::Key(_, key, value) = ev.destructure() {
                         if value == 2 {
                             continue;
                         }

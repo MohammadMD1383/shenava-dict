@@ -13,6 +13,7 @@ dictate-core = { path = "../dictate-core" }
 dictate-audio = { path = "../dictate-audio" }
 dictate-platform = { path = "../dictate-platform" }
 gpui.workspace = true
+gpui_platform.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tracing.workspace = true
