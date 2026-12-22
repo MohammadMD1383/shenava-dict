@@ -772,6 +772,15 @@ mod tests {
         }
     }
 
+    /// Waits for a polled event; fixed sleeps are too short on loaded CI runners.
+    fn wait_for_event(events: &Mutex<Vec<String>>, wanted: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !events.lock().unwrap().iter().any(|e| e == wanted) {
+            assert!(std::time::Instant::now() < deadline, "never saw {wanted}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn full_mode_press_and_hold_transcribes_and_injects() {
         let mut cfg = Config::default();
@@ -855,7 +864,7 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(140));
+        wait_for_event(&events, "PRE:سلام حالت شما");
         tx.send(HotkeyEvent::Released).unwrap();
         std::thread::sleep(Duration::from_millis(40));
         shutdown.store(true, Ordering::SeqCst);
@@ -908,7 +917,7 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(120));
+        wait_for_event(&events, "TXT:م");
         tx.send(HotkeyEvent::Released).unwrap();
         std::thread::sleep(Duration::from_millis(40));
         shutdown.store(true, Ordering::SeqCst);
