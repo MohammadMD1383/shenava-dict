@@ -38,6 +38,8 @@ pub struct HotkeyConfig {
     pub key: String,
     /// Minimum hold duration (ms) to avoid accidental taps
     pub min_hold_ms: u64,
+    /// Extra audio capture after key release (ms) to drain audio buffer and catch trailing syllables
+    pub release_tail_ms: u64,
     /// Maximum single recording duration in seconds (0 = unlimited)
     pub max_duration_secs: u64,
 }
@@ -48,6 +50,7 @@ impl Default for HotkeyConfig {
             backend: "auto".to_string(),
             key: "RightAlt".to_string(),
             min_hold_ms: 200,
+            release_tail_ms: 280,
             max_duration_secs: 0,
         }
     }
@@ -225,6 +228,11 @@ impl Config {
             )));
         }
         KeyTrigger::parse(&self.hotkey.key)?;
+        if self.hotkey.release_tail_ms > 2000 {
+            return Err(DictateError::Config(
+                "hotkey.release_tail_ms must be <= 2000".to_string(),
+            ));
+        }
 
         if self.asr.languages.is_empty()
             || self.asr.languages.iter().any(|l| l.trim().is_empty())
@@ -279,6 +287,8 @@ impl Config {
              key = {}\n\
              # Ignore taps shorter than this (ms)\n\
              min_hold_ms = {}\n\
+             # Keep recording briefly after key release (ms) to capture trailing syllables & audio latency\n\
+             release_tail_ms = {}\n\
              # Safety cap on a single recording in seconds (0 = unlimited)\n\
              max_duration_secs = {}\n\n\
              [asr]\n\
@@ -315,6 +325,7 @@ impl Config {
             toml_str(&self.hotkey.backend),
             toml_str(&self.hotkey.key),
             self.hotkey.min_hold_ms,
+            self.hotkey.release_tail_ms,
             self.hotkey.max_duration_secs,
             toml_str(&self.asr.model),
             langs_array,
@@ -373,6 +384,8 @@ backend = "auto"
 key = "RightAlt"
 # Ignore taps shorter than this (ms)
 min_hold_ms = 200
+# Keep recording briefly after key release (ms) to capture trailing syllables & audio latency
+release_tail_ms = 280
 # Safety cap on a single recording in seconds (0 = unlimited)
 max_duration_secs = 0
 
@@ -626,6 +639,7 @@ mod tests {
         let cfg: Config = toml::from_str(Config::default_toml_documented()).unwrap();
         cfg.validate().unwrap();
         assert_eq!(cfg.hotkey.key, "RightAlt");
+        assert_eq!(cfg.hotkey.release_tail_ms, 280);
         assert_eq!(cfg.hotkey.max_duration_secs, 0);
         assert_eq!(cfg.asr.model, "shenava-rizeh-v1.5");
         assert_eq!(cfg.asr.languages, vec!["fa", "en"]);
@@ -652,6 +666,7 @@ mod tests {
         cfg.hotkey.backend = "evdev".to_string();
         cfg.hotkey.key = "Super+Space".to_string();
         cfg.hotkey.min_hold_ms = 120;
+        cfg.hotkey.release_tail_ms = 350;
         cfg.hotkey.max_duration_secs = 90;
         cfg.asr.model = r#"C:\models\"custom"\model.tzf"#.to_string();
         cfg.asr.languages = vec!["en".to_string(), "fa".to_string()];
@@ -685,6 +700,10 @@ mod tests {
 
         let mut cfg = Config::default();
         cfg.hotkey.backend = "bogus".to_string();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        cfg.hotkey.release_tail_ms = 5000;
         assert!(cfg.validate().is_err());
 
         let mut cfg = Config::default();

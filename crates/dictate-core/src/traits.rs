@@ -17,6 +17,7 @@ pub struct Transcript {
 pub enum StreamUpdate {
     Partial(String),
     Commit(String),
+    Replace(String),
     Language(String),
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::PathBuf;
@@ -29,7 +29,8 @@ impl EvdevHotkeyListener {
             .map(|m| key_name_to_evdev(*m))
             .collect();
 
-        let devices = open_keyboard_devices(trigger_key);
+        let watched = watched_keys(trigger_key, &trigger_modifiers);
+        let devices = open_keyboard_devices(&watched);
         if devices.is_empty() {
             return Err(DictateError::Hotkey(
                 "no readable keyboard devices in /dev/input/event* (user may need to be in 'input' group)"
@@ -43,7 +44,7 @@ impl EvdevHotkeyListener {
     }
 
     pub fn has_readable_keyboards() -> bool {
-        !open_keyboard_devices(Key::KEY_ENTER).is_empty()
+        !open_keyboard_devices(&[Key::KEY_ENTER]).is_empty()
     }
 }
 
@@ -53,16 +54,21 @@ impl HotkeyListener for EvdevHotkeyListener {
     }
 
     fn run(self: Box<Self>, tx: Sender<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
-        let mut devices = open_keyboard_devices(self.trigger_key);
-        let mut held_keys: HashSet<Key> = HashSet::new();
+        let watched = watched_keys(self.trigger_key, &self.trigger_modifiers);
+        let mut devices = open_keyboard_devices(&watched);
+        let mut held_by_dev: HashMap<PathBuf, HashSet<Key>> = HashMap::new();
         let mut active = false;
         let mut ticks_since_rescan = 0u32;
 
         while !shutdown.load(Ordering::Relaxed) {
-            if devices.is_empty() || ticks_since_rescan >= 20 {
-                let fresh = open_keyboard_devices(self.trigger_key);
-                if fresh.len() != devices.len() {
+            if devices.is_empty() || (!active && ticks_since_rescan >= 20) {
+                let fresh = open_keyboard_devices(&watched);
+                let old_paths: HashSet<&PathBuf> = devices.iter().map(|(p, _)| p).collect();
+                let new_paths: HashSet<&PathBuf> = fresh.iter().map(|(p, _)| p).collect();
+                if old_paths != new_paths {
                     devices = fresh;
+                    let live: HashSet<PathBuf> = devices.iter().map(|(p, _)| p.clone()).collect();
+                    held_by_dev.retain(|p, _| live.contains(p));
                 }
                 ticks_since_rescan = 0;
             }
@@ -96,11 +102,11 @@ impl HotkeyListener for EvdevHotkeyListener {
                 }
             }
 
-            let mut need_rescan = false;
-            for (idx, (_, dev)) in devices.iter_mut().enumerate() {
+            let mut failed_paths: Vec<PathBuf> = Vec::new();
+            for (idx, (path, dev)) in devices.iter_mut().enumerate() {
                 let revents = poll_fds[idx].revents().unwrap_or(PollFlags::empty());
                 if revents.intersects(PollFlags::POLLERR | PollFlags::POLLHUP | PollFlags::POLLNVAL) {
-                    need_rescan = true;
+                    failed_paths.push(path.clone());
                     continue;
                 }
                 if !revents.contains(PollFlags::POLLIN) {
@@ -115,14 +121,16 @@ impl HotkeyListener for EvdevHotkeyListener {
                                 if value == 2 {
                                     continue; // ignore key auto-repeat
                                 }
+                                let entry = held_by_dev.entry(path.clone()).or_default();
                                 if value == 1 {
-                                    held_keys.insert(key);
+                                    entry.insert(key);
                                 } else if value == 0 {
-                                    held_keys.remove(&key);
+                                    entry.remove(&key);
                                 }
 
-                                let now_active = held_keys.contains(&self.trigger_key)
-                                    && self.trigger_modifiers.iter().all(|m| held_keys.contains(m));
+                                let is_held = |k: Key| held_by_dev.values().any(|s| s.contains(&k));
+                                let now_active = is_held(self.trigger_key)
+                                    && self.trigger_modifiers.iter().all(|&m| is_held(m));
 
                                 if now_active && !active {
                                     active = true;
@@ -141,17 +149,29 @@ impl HotkeyListener for EvdevHotkeyListener {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                     Err(e) => {
                         tracing::debug!("evdev read error (device may have disconnected): {e}");
-                        need_rescan = true;
+                        failed_paths.push(path.clone());
                     }
                 }
             }
 
-            if need_rescan {
-                devices = open_keyboard_devices(self.trigger_key);
-                held_keys.clear();
-                if active {
+            if !failed_paths.is_empty() {
+                for p in &failed_paths {
+                    held_by_dev.remove(p);
+                }
+                devices.retain(|(p, _)| !failed_paths.contains(p));
+                // Re-evaluate active state ONLY against remaining devices so an unrelated
+                // device disconnect never aborts an active hold on a healthy keyboard.
+                let is_held = |k: Key| held_by_dev.values().any(|s| s.contains(&k));
+                let now_active = is_held(self.trigger_key)
+                    && self.trigger_modifiers.iter().all(|&m| is_held(m));
+                if active && !now_active {
                     active = false;
                     let _ = tx.send(HotkeyEvent::Released);
+                }
+                if !active {
+                    devices = open_keyboard_devices(&watched);
+                    let live: HashSet<PathBuf> = devices.iter().map(|(p, _)| p.clone()).collect();
+                    held_by_dev.retain(|p, _| live.contains(p));
                 }
             }
         }
@@ -160,7 +180,18 @@ impl HotkeyListener for EvdevHotkeyListener {
     }
 }
 
-fn open_keyboard_devices(target_key: Key) -> Vec<(PathBuf, Device)> {
+fn watched_keys(trigger_key: Key, trigger_modifiers: &[Key]) -> Vec<Key> {
+    let mut keys = Vec::with_capacity(1 + trigger_modifiers.len());
+    keys.push(trigger_key);
+    for &m in trigger_modifiers {
+        if !keys.contains(&m) {
+            keys.push(m);
+        }
+    }
+    keys
+}
+
+fn open_keyboard_devices(target_keys: &[Key]) -> Vec<(PathBuf, Device)> {
     let Ok(entries) = fs::read_dir("/dev/input") else {
         return Vec::new();
     };
@@ -186,7 +217,7 @@ fn open_keyboard_devices(target_key: Key) -> Vec<(PathBuf, Device)> {
         let Some(keys) = dev.supported_keys() else {
             continue;
         };
-        if !keys.contains(target_key) && !keys.contains(Key::KEY_ENTER) {
+        if !target_keys.iter().any(|&k| keys.contains(k)) {
             continue;
         }
         if set_nonblocking(dev.as_raw_fd()).is_ok() {
@@ -230,7 +261,7 @@ fn modifier_sort_order(k: KeyName) -> u8 {
 /// Captures the next key press or modifier-only tap from `/dev/input/event*`.
 /// Returns `Ok(None)` if no readable keyboards exist, `Escape` is pressed, or `cancel` is set.
 pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>> {
-    let mut devices = open_keyboard_devices(Key::KEY_ENTER);
+    let mut devices = open_keyboard_devices(&[Key::KEY_ENTER]);
     if devices.is_empty() {
         return Ok(None);
     }

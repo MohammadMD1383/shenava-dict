@@ -12,6 +12,9 @@ use crate::traits::{
 struct StreamingState {
     session: Box<dyn AsrSession>,
     displayed_open: String,
+    last_emitted_preedit: String,
+    has_native_preedit: bool,
+    last_open_partial: String,
     has_committed: bool,
     pending_commits: Vec<String>,
     total_chars: usize,
@@ -23,6 +26,12 @@ enum State {
     Idle,
     Recording {
         started_at: Instant,
+        streaming: Option<StreamingState>,
+        last_poll: Instant,
+    },
+    Releasing {
+        started_at: Instant,
+        release_deadline: Instant,
         streaming: Option<StreamingState>,
         last_poll: Instant,
     },
@@ -71,6 +80,7 @@ impl DictationController {
     pub fn run(&mut self, rx: Receiver<HotkeyEvent>, shutdown: Arc<AtomicBool>) -> Result<()> {
         let mut state = State::Idle;
         let min_hold = Duration::from_millis(self.config.hotkey.min_hold_ms);
+        let release_tail = Duration::from_millis(self.config.hotkey.release_tail_ms.min(2000));
         let max_duration = (self.config.hotkey.max_duration_secs > 0)
             .then(|| Duration::from_secs(self.config.hotkey.max_duration_secs));
         let idle_unload = Duration::from_secs(self.config.asr.idle_unload_secs);
@@ -123,11 +133,22 @@ impl DictationController {
                         None => poll_wait,
                     }
                 }
+                State::Releasing {
+                    release_deadline, ..
+                } => {
+                    let now = Instant::now();
+                    if now >= *release_deadline {
+                        let old = std::mem::replace(&mut state, State::Idle);
+                        self.finish_state(old, min_hold);
+                        continue;
+                    }
+                    release_deadline.saturating_duration_since(now)
+                }
             };
 
             match rx.recv_timeout(timeout) {
-                Ok(HotkeyEvent::Pressed) => {
-                    if matches!(state, State::Idle) {
+                Ok(HotkeyEvent::Pressed) => match std::mem::replace(&mut state, State::Idle) {
+                    State::Idle => {
                         if let Err(e) = self.audio.start() {
                             tracing::error!("failed to start audio capture: {e}");
                             self.notifier
@@ -152,11 +173,52 @@ impl DictationController {
                             last_poll: Instant::now(),
                         };
                     }
-                }
+                    State::Releasing {
+                        started_at,
+                        streaming,
+                        last_poll,
+                        ..
+                    } => {
+                        // User re-pressed during the release tail window — keep the session alive seamlessly.
+                        tracing::debug!("hotkey re-pressed during release tail; continuing recording");
+                        state = State::Recording {
+                            started_at,
+                            streaming,
+                            last_poll,
+                        };
+                    }
+                    recording @ State::Recording { .. } => {
+                        state = recording;
+                    }
+                },
                 Ok(HotkeyEvent::Released) => {
-                    if !matches!(state, State::Idle) {
-                        let old = std::mem::replace(&mut state, State::Idle);
-                        self.finish_state(old, min_hold);
+                    if let State::Recording {
+                        started_at,
+                        mut streaming,
+                        last_poll,
+                    } = std::mem::replace(&mut state, State::Idle)
+                    {
+                        let held = started_at.elapsed();
+                        if held < min_hold || release_tail.is_zero() {
+                            self.finish_recording(started_at, streaming, min_hold);
+                        } else {
+                            // Clear any active native IME preedit right on key release so browsers
+                            // cannot auto-commit stale composition text during the tail/finish window
+                            // and then duplicate it when CommitText arrives.
+                            if let Some(st) = streaming.as_mut()
+                                && st.has_native_preedit
+                            {
+                                let _ = self.injector.update_preedit("");
+                                st.has_native_preedit = false;
+                                st.last_emitted_preedit.clear();
+                            }
+                            state = State::Releasing {
+                                started_at,
+                                release_deadline: Instant::now() + release_tail,
+                                streaming,
+                                last_poll,
+                            };
+                        }
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => match &mut state {
@@ -164,6 +226,10 @@ impl DictationController {
                         if self.config.asr.idle_unload_secs > 0 {
                             self.asr.unload_if_idle(idle_unload);
                         }
+                    }
+                    State::Releasing { .. } => {
+                        let old = std::mem::replace(&mut state, State::Idle);
+                        self.finish_state(old, min_hold);
                     }
                     State::Recording {
                         started_at,
@@ -185,6 +251,9 @@ impl DictationController {
                                         *streaming = Some(StreamingState {
                                             session,
                                             displayed_open: String::new(),
+                                            last_emitted_preedit: String::new(),
+                                            has_native_preedit: false,
+                                            last_open_partial: String::new(),
                                             has_committed: false,
                                             pending_commits: Vec::new(),
                                             total_chars: 0,
@@ -212,6 +281,7 @@ impl DictationController {
                                                     &mut *self.injector,
                                                     st,
                                                     updates,
+                                                    true,
                                                 );
                                             }
                                             Err(e) => {
@@ -246,15 +316,27 @@ impl DictationController {
     }
 
     fn finish_state(&mut self, state: State, min_hold: Duration) {
-        let State::Recording {
-            started_at,
-            streaming,
-            ..
-        } = state
-        else {
-            return;
-        };
+        match state {
+            State::Recording {
+                started_at,
+                streaming,
+                ..
+            }
+            | State::Releasing {
+                started_at,
+                streaming,
+                ..
+            } => self.finish_recording(started_at, streaming, min_hold),
+            State::Idle => {}
+        }
+    }
 
+    fn finish_recording(
+        &mut self,
+        started_at: Instant,
+        streaming: Option<StreamingState>,
+        min_hold: Duration,
+    ) {
         let held = started_at.elapsed();
         let samples = match self.audio.stop() {
             Ok(s) => s,
@@ -277,16 +359,40 @@ impl DictationController {
 
         if let Some(mut st) = streaming {
             let t0 = Instant::now();
+            if st.has_native_preedit {
+                let _ = self.injector.update_preedit("");
+                st.has_native_preedit = false;
+                st.last_emitted_preedit.clear();
+            }
+
             if !samples.is_empty() {
                 st.total_samples += samples.len();
                 match st.session.push(&samples) {
-                    Ok(updates) => apply_stream_updates(&mut *self.injector, &mut st, updates),
+                    Ok(updates) => {
+                        apply_stream_updates(&mut *self.injector, &mut st, updates, false);
+                    }
                     Err(e) => tracing::error!("final ASR push failed: {e}"),
                 }
             }
-            match st.session.finish() {
-                Ok(updates) => apply_stream_updates(&mut *self.injector, &mut st, updates),
-                Err(e) => tracing::error!("ASR finish failed: {e}"),
+            let finish_committed = match st.session.finish() {
+                Ok(updates) => apply_stream_updates(&mut *self.injector, &mut st, updates, false),
+                Err(e) => {
+                    tracing::error!("ASR finish failed: {e}");
+                    false
+                }
+            };
+
+            // Rescue trailing live words if finish() emitted no commit (e.g. tinyasr's <0.2s
+            // redecode guard or VAD silence drop on the very end of an utterance).
+            if !finish_committed && !st.last_open_partial.is_empty() {
+                let rescued = std::mem::take(&mut st.last_open_partial);
+                tracing::debug!(chars = rescued.chars().count(), "rescuing uncommitted trailing partial");
+                apply_stream_updates(
+                    &mut *self.injector,
+                    &mut st,
+                    vec![StreamUpdate::Commit(rescued)],
+                    false,
+                );
             }
 
             if !st.can_emit_live {
@@ -305,12 +411,14 @@ impl DictationController {
                     }
                 }
             } else {
-                // Clear any leftover uncommitted preedit if nothing replaced it
+                // Clear any leftover uncommitted text if nothing replaced it
                 if !st.displayed_open.is_empty() {
                     let _ = self.injector.delete_chars(st.displayed_open.chars().count());
                     st.displayed_open.clear();
-                } else {
+                } else if st.has_native_preedit {
                     let _ = self.injector.update_preedit("");
+                    st.has_native_preedit = false;
+                    st.last_emitted_preedit.clear();
                 }
                 if self.config.asr.append_space && st.has_committed {
                     let _ = self.injector.inject_text(" ");
@@ -385,25 +493,83 @@ impl DictationController {
     }
 }
 
+fn emit_live_commit(injector: &mut dyn TextInjector, st: &mut StreamingState, raw: String) {
+    let commit_text = if st.has_committed {
+        format!(" {raw}")
+    } else {
+        raw
+    };
+    st.total_chars += commit_text.chars().count();
+    if st.displayed_open.is_empty() {
+        if let Err(e) = injector.inject_text(&commit_text) {
+            tracing::error!("commit inject_text failed: {e}");
+        }
+    } else {
+        let (del, suffix) = compute_text_diff(&st.displayed_open, &commit_text);
+        if del > 0 {
+            let _ = injector.delete_chars(del);
+        }
+        if !suffix.is_empty()
+            && let Err(e) = injector.inject_text(suffix)
+        {
+            tracing::error!("commit inject_text failed: {e}");
+        }
+        st.displayed_open.clear();
+    }
+    st.has_native_preedit = false;
+    st.last_emitted_preedit.clear();
+    st.has_committed = true;
+}
+
+/// Applies a batch of ASR updates, coalescing intermediate `Partial` updates within the batch
+/// so rapid multi-frame updates never flood IBus/browsers with redundant preedit signals.
+/// Returns `true` if at least one `Commit` or `Replace` was processed.
 fn apply_stream_updates(
     injector: &mut dyn TextInjector,
     st: &mut StreamingState,
     updates: Vec<StreamUpdate>,
-) {
-    for upd in updates {
-        match upd {
+    emit_partials: bool,
+) -> bool {
+    let mut any_committed = false;
+
+    for idx in 0..updates.len() {
+        match &updates[idx] {
             StreamUpdate::Partial(raw) => {
-                if !st.can_emit_live {
+                if emit_partials || !raw.is_empty() {
+                    st.last_open_partial = raw.clone();
+                }
+                if !emit_partials || !st.can_emit_live {
                     continue;
                 }
+                // Skip superseded partials within the same batch (followed by another Partial/Commit/Replace)
+                let superseded = updates[idx + 1..].iter().any(|next| {
+                    matches!(
+                        next,
+                        StreamUpdate::Partial(_)
+                            | StreamUpdate::Commit(_)
+                            | StreamUpdate::Replace(_)
+                    )
+                });
+                if superseded {
+                    continue;
+                }
+
                 let display = if st.has_committed && !raw.is_empty() {
                     format!(" {raw}")
                 } else {
-                    raw
+                    raw.clone()
                 };
+                if display == st.last_emitted_preedit
+                    && (!display.is_empty()
+                        || (!st.has_native_preedit && st.displayed_open.is_empty()))
+                {
+                    continue;
+                }
                 match injector.update_preedit(&display) {
                     Ok(true) => {
                         st.displayed_open.clear();
+                        st.has_native_preedit = !display.is_empty();
+                        st.last_emitted_preedit = display;
                     }
                     Ok(false) => {
                         let (del, suffix) = compute_text_diff(&st.displayed_open, &display);
@@ -413,7 +579,9 @@ fn apply_stream_updates(
                         if !suffix.is_empty() {
                             let _ = injector.inject_text(suffix);
                         }
-                        st.displayed_open = display;
+                        st.displayed_open = display.clone();
+                        st.has_native_preedit = false;
+                        st.last_emitted_preedit = display;
                     }
                     Err(e) => {
                         tracing::warn!("update_preedit failed: {e}");
@@ -424,37 +592,36 @@ fn apply_stream_updates(
                 if raw.is_empty() {
                     continue;
                 }
+                st.last_open_partial.clear();
+                any_committed = true;
                 if !st.can_emit_live {
-                    st.pending_commits.push(raw);
+                    st.pending_commits.push(raw.clone());
                     continue;
                 }
-                let commit_text = if st.has_committed {
-                    format!(" {raw}")
-                } else {
-                    raw
-                };
-                st.total_chars += commit_text.chars().count();
-                if st.displayed_open.is_empty() {
-                    if let Err(e) = injector.inject_text(&commit_text) {
-                        tracing::error!("commit inject_text failed: {e}");
-                    }
-                } else {
-                    let (del, suffix) = compute_text_diff(&st.displayed_open, &commit_text);
-                    if del > 0 {
-                        let _ = injector.delete_chars(del);
-                    }
-                    if !suffix.is_empty() {
-                        if let Err(e) = injector.inject_text(suffix) {
-                            tracing::error!("commit inject_text failed: {e}");
-                        }
-                    }
-                    st.displayed_open.clear();
+                emit_live_commit(injector, st, raw.clone());
+            }
+            StreamUpdate::Replace(raw) => {
+                if raw.is_empty() {
+                    continue;
                 }
-                st.has_committed = true;
+                st.last_open_partial.clear();
+                any_committed = true;
+                if !st.can_emit_live {
+                    st.pending_commits.clear();
+                    st.pending_commits.push(raw.clone());
+                } else if !st.has_committed {
+                    emit_live_commit(injector, st, raw.clone());
+                } else {
+                    tracing::debug!(
+                        "ignoring StreamUpdate::Replace after live commits to avoid text duplication"
+                    );
+                }
             }
             StreamUpdate::Language(_) => {}
         }
     }
+
+    any_committed
 }
 
 #[cfg(test)]
@@ -607,6 +774,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.asr.mode = AsrMode::Full;
         cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 0;
         cfg.asr.append_space = true;
 
         let asr = Arc::new(MockAsr {
@@ -654,6 +822,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 0;
         cfg.hotkey.key = "RightAlt".into();
 
         let script = VecDeque::from([
@@ -708,6 +877,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 0;
         cfg.hotkey.key = "F9".into();
 
         let script = VecDeque::from([
@@ -791,5 +961,235 @@ mod tests {
         handle.join().unwrap().unwrap();
 
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn release_tail_clears_preedit_immediately_and_commits_after_tail() {
+        let mut cfg = Config::default();
+        cfg.asr.mode = AsrMode::Streaming;
+        cfg.asr.stream_interval_ms = 40;
+        cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.key = "RightAlt".into();
+
+        let script = VecDeque::from([
+            vec![StreamUpdate::Partial("سلام دنیا".into())],
+            vec![
+                StreamUpdate::Partial("سلام دنیای جدید".into()),
+                StreamUpdate::Commit("سلام دنیای جدید".into()),
+                StreamUpdate::Partial(String::new()),
+            ],
+        ]);
+
+        let asr = Arc::new(MockAsr {
+            loaded: AtomicBool::new(true),
+            response: String::new(),
+            stream_script: Mutex::new(script),
+        });
+        let audio = Box::new(MockAudio {
+            samples: vec![0.1; 1600],
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let injector = Box::new(MockInjector {
+            native_preedit: true,
+            live_while_held: true,
+            events: Arc::clone(&events),
+        });
+
+        let mut ctrl =
+            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let (tx, rx) = mpsc::channel();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let handle = std::thread::spawn({
+            let shutdown = Arc::clone(&shutdown);
+            move || ctrl.run(rx, shutdown)
+        });
+
+        tx.send(HotkeyEvent::Pressed).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(HotkeyEvent::Released).unwrap();
+        // Mid-tail: preedit should already be cleared, commit should not have happened yet
+        std::thread::sleep(Duration::from_millis(40));
+        let mid_events = events.lock().unwrap().clone();
+        assert!(mid_events.contains(&"PRE:".to_string()));
+        assert!(!mid_events.iter().any(|e| e.starts_with("TXT:")));
+
+        // After tail expires: commit lands cleanly once, without re-emitting a finish-time partial
+        std::thread::sleep(Duration::from_millis(140));
+        shutdown.store(true, Ordering::SeqCst);
+        drop(tx);
+        handle.join().unwrap().unwrap();
+
+        let ev = events.lock().unwrap().clone();
+        let txt_events: Vec<&String> = ev.iter().filter(|e| e.starts_with("TXT:")).collect();
+        assert_eq!(txt_events, vec!["TXT:سلام دنیای جدید"]);
+        assert!(!ev.contains(&"PRE:سلام دنیای جدید".to_string()));
+        assert_eq!(ev.last().map(String::as_str), Some("END"));
+    }
+
+    #[test]
+    fn repress_during_release_tail_keeps_same_session() {
+        let mut cfg = Config::default();
+        cfg.asr.mode = AsrMode::Streaming;
+        cfg.asr.stream_interval_ms = 40;
+        cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.key = "RightAlt".into();
+
+        let script = VecDeque::from([
+            vec![StreamUpdate::Partial("بخش اول".into())],
+            vec![StreamUpdate::Commit("بخش اول و دوم".into())],
+        ]);
+
+        let asr = Arc::new(MockAsr {
+            loaded: AtomicBool::new(true),
+            response: String::new(),
+            stream_script: Mutex::new(script),
+        });
+        let audio = Box::new(MockAudio {
+            samples: vec![0.1; 1600],
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let injector = Box::new(MockInjector {
+            native_preedit: true,
+            live_while_held: true,
+            events: Arc::clone(&events),
+        });
+
+        let mut ctrl =
+            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let (tx, rx) = mpsc::channel();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let handle = std::thread::spawn({
+            let shutdown = Arc::clone(&shutdown);
+            move || ctrl.run(rx, shutdown)
+        });
+
+        tx.send(HotkeyEvent::Pressed).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        tx.send(HotkeyEvent::Released).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        // Re-press before the 120ms release tail expires
+        tx.send(HotkeyEvent::Pressed).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        tx.send(HotkeyEvent::Released).unwrap();
+        std::thread::sleep(Duration::from_millis(180));
+        shutdown.store(true, Ordering::SeqCst);
+        drop(tx);
+        handle.join().unwrap().unwrap();
+
+        let ev = events.lock().unwrap().clone();
+        assert_eq!(ev.iter().filter(|e| e.as_str() == "BEGIN").count(), 1);
+        assert_eq!(ev.iter().filter(|e| e.as_str() == "END").count(), 1);
+        assert_eq!(
+            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            vec!["TXT:بخش اول و دوم"]
+        );
+    }
+
+    #[test]
+    fn coalesces_partial_burst_and_prevents_replace_duplication() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut inj = MockInjector {
+            native_preedit: true,
+            live_while_held: true,
+            events: Arc::clone(&events),
+        };
+        let mut st = StreamingState {
+            session: Box::new(MockSession {
+                script: VecDeque::new(),
+            }),
+            displayed_open: String::new(),
+            last_emitted_preedit: String::new(),
+            has_native_preedit: false,
+            last_open_partial: String::new(),
+            has_committed: false,
+            pending_commits: Vec::new(),
+            total_chars: 0,
+            total_samples: 0,
+            can_emit_live: true,
+        };
+
+        apply_stream_updates(
+            &mut inj,
+            &mut st,
+            vec![
+                StreamUpdate::Partial("س".into()),
+                StreamUpdate::Partial("سلا".into()),
+                StreamUpdate::Partial("سلام".into()),
+                StreamUpdate::Commit("سلام.".into()),
+                StreamUpdate::Partial(String::new()),
+                StreamUpdate::Partial("خوب".into()),
+                StreamUpdate::Partial("خوبی".into()),
+            ],
+            true,
+        );
+
+        // Replace after live commits must NOT duplicate already-emitted text
+        apply_stream_updates(
+            &mut inj,
+            &mut st,
+            vec![StreamUpdate::Replace("سلام. خوبی".into())],
+            false,
+        );
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["TXT:سلام.", "PRE: خوبی"]
+        );
+    }
+
+    #[test]
+    fn rescues_trailing_partial_when_finish_commits_nothing() {
+        let mut cfg = Config::default();
+        cfg.asr.mode = AsrMode::Streaming;
+        cfg.asr.stream_interval_ms = 40;
+        cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.release_tail_ms = 0;
+        cfg.hotkey.key = "RightAlt".into();
+
+        // Streaming pass heard a trailing word, but finish() emitted only empty Partial
+        let script = VecDeque::from([
+            vec![StreamUpdate::Partial("ممنون".into())],
+            vec![StreamUpdate::Partial(String::new())],
+        ]);
+
+        let asr = Arc::new(MockAsr {
+            loaded: AtomicBool::new(true),
+            response: String::new(),
+            stream_script: Mutex::new(script),
+        });
+        let audio = Box::new(MockAudio {
+            samples: vec![0.1; 1600],
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let injector = Box::new(MockInjector {
+            native_preedit: true,
+            live_while_held: true,
+            events: Arc::clone(&events),
+        });
+
+        let mut ctrl =
+            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let (tx, rx) = mpsc::channel();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let handle = std::thread::spawn({
+            let shutdown = Arc::clone(&shutdown);
+            move || ctrl.run(rx, shutdown)
+        });
+
+        tx.send(HotkeyEvent::Pressed).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(HotkeyEvent::Released).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        shutdown.store(true, Ordering::SeqCst);
+        drop(tx);
+        handle.join().unwrap().unwrap();
+
+        let ev = events.lock().unwrap().clone();
+        assert_eq!(
+            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            vec!["TXT:ممنون"]
+        );
     }
 }
