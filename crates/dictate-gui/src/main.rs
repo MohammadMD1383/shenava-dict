@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use clap::Parser;
 use dictate_core::Config;
 use gpui::{
-    AppContext, Application, Focusable, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    AppContext, Focusable, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -62,8 +62,8 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(1);
     }
 
-    Application::new().run(move |cx| {
-        let bounds = WindowBounds::centered(size(px(1060.0), px(720.0)), cx);
+    gpui_platform::application().run(move |cx| {
+        let bounds = WindowBounds::centered(None, size(px(1060.0), px(720.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
@@ -79,15 +79,20 @@ fn main() -> anyhow::Result<()> {
         let cfg_clone = initial_cfg.clone();
         let err_clone = startup_err.clone();
 
-        if let Err(e) = cx.open_window(options, move |window, cx| {
+        let open = cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| SettingsApp::new(cx, cfg_path_clone, cfg_clone, err_clone));
             let focus = view.read(cx).focus_handle(cx);
-            window.focus(&focus);
+            window.focus(&focus, cx);
             view
-        }) {
-            tracing::error!("failed to open settings window: {e}");
-            cx.quit();
-        }
+        });
+        cx.spawn(async move |cx| {
+            if let Err(e) = open.await {
+                tracing::error!("failed to open settings window: {e}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.activate(true);
     });
 
     Ok(())

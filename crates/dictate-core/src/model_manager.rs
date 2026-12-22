@@ -183,11 +183,13 @@ where
         .map_err(|e| DictateError::Http(format!("GET {} failed: {e}", spec.url)))?;
 
     let total = resp
-        .header("content-length")
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(spec.size_bytes);
 
-    let mut reader = resp.into_reader();
+    let mut reader = resp.into_body().into_reader();
     let mut out = File::create(&tmp)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];

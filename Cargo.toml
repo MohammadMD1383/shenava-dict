@@ -15,29 +15,30 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/shenava-dict/shenava-dict"
 
 [workspace.dependencies]
-tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "fd5849b95a9bc7512f0c834158451aae219191fe" }
+tinyasr = "0.1"
 
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1.2"
 thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 directories = "6"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 flate2 = "1"
-cpal = "0.15"
+cpal = "0.18"
 hound = "3.5"
 clap = { version = "4", features = ["derive"] }
 ctrlc = "3"
-gpui = "0.2"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
 
 # Linux-only dependencies
-evdev = "0.12"
-nix = { version = "0.29", features = ["poll", "fs"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+evdev = "0.13"
+nix = { version = "0.32", features = ["poll", "fs"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 
 [profile.release]
@@ -45,6 +46,3 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-
-[patch.crates-io]
-xattr = { path = "patches/xattr" }

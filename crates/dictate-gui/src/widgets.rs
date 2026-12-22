@@ -49,6 +49,7 @@ pub fn card(
 
     div()
         .w_full()
+        .min_w(px(0.0))
         .rounded(px(12.0))
         .bg(theme.card_bg)
         .border_1()
@@ -69,6 +70,7 @@ pub fn setting_row(
 ) -> Div {
     div()
         .w_full()
+        .min_w(px(0.0))
         .flex()
         .items_center()
         .justify_between()
@@ -77,6 +79,7 @@ pub fn setting_row(
         .child(
             div()
                 .flex_1()
+                .min_w(px(0.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -114,6 +117,8 @@ pub fn btn(
 
     let base = div()
         .id(id.into())
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .px(px(14.0))
         .py(px(7.0))
         .rounded(px(8.0))
@@ -154,6 +159,7 @@ pub fn toggle_switch(
 
     div()
         .id(id.into())
+        .flex_shrink_0()
         .w(px(42.0))
         .h(px(24.0))
         .p(px(2.0))
@@ -186,7 +192,9 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
         .border_1()
         .border_color(theme.border)
         .flex()
-        .flex_wrap()
+        .flex_row()
+        .flex_nowrap()
+        .flex_shrink_0()
         .items_center()
         .gap(px(2.0));
 
@@ -200,6 +208,8 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
         row = row.child(
             div()
                 .id(item_id)
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .px(px(11.0))
                 .py(px(5.0))
                 .rounded(px(7.0))
@@ -250,6 +260,7 @@ pub fn stepper(
     let can_inc = value < max;
 
     div()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -267,6 +278,7 @@ pub fn stepper(
         .child(
             div()
                 .min_w(px(74.0))
+                .whitespace_nowrap()
                 .px(px(10.0))
                 .py(px(6.0))
                 .rounded(px(8.0))
@@ -304,6 +316,8 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, theme: Theme) -> A
     };
 
     div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .px(px(9.0))
         .py(px(3.0))
         .rounded(px(999.0))
@@ -317,6 +331,8 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone, theme: Theme) -> A
 
 pub fn keycap(label: impl Into<SharedString>, theme: Theme) -> AnyElement {
     div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .px(px(11.0))
         .py(px(5.0))
         .rounded(px(7.0))

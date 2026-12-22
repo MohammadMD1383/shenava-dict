@@ -2,8 +2,8 @@ use std::fs::OpenOptions;
 use std::time::Duration;
 
 use dictate_core::{DictateError, InjectorConfig, PasteShortcut, Result, TextInjector};
-use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
-use evdev::{AttributeSet, EventType, InputEvent, Key};
+use evdev::uinput::VirtualDevice;
+use evdev::{AttributeSet, EventType, InputEvent, KeyCode};
 
 use crate::linux::clipboard;
 use crate::linux::hotkey_evdev::VIRTUAL_KBD_NAME;
@@ -24,14 +24,14 @@ impl UinputInjector {
 
     pub fn new(config: &InjectorConfig) -> Result<Self> {
         let shortcut = PasteShortcut::parse(&config.paste_shortcut)?;
-        let mut keys = AttributeSet::<Key>::new();
-        keys.insert(Key::KEY_LEFTSHIFT);
-        keys.insert(Key::KEY_LEFTCTRL);
-        keys.insert(Key::KEY_INSERT);
-        keys.insert(Key::KEY_V);
-        keys.insert(Key::KEY_BACKSPACE);
+        let mut keys = AttributeSet::<KeyCode>::new();
+        keys.insert(KeyCode::KEY_LEFTSHIFT);
+        keys.insert(KeyCode::KEY_LEFTCTRL);
+        keys.insert(KeyCode::KEY_INSERT);
+        keys.insert(KeyCode::KEY_V);
+        keys.insert(KeyCode::KEY_BACKSPACE);
 
-        let device = VirtualDeviceBuilder::new()
+        let device = VirtualDevice::builder()
             .map_err(|e| DictateError::Injector(format!("failed to open /dev/uinput: {e}")))?
             .name(VIRTUAL_KBD_NAME)
             .with_keys(&keys)
@@ -57,7 +57,7 @@ impl UinputInjector {
         if !mods.is_empty() {
             let press_mods: Vec<InputEvent> = mods
                 .iter()
-                .map(|&m| InputEvent::new(EventType::KEY, m.0, 1))
+                .map(|&m| InputEvent::new(EventType::KEY.0, m.code(), 1))
                 .collect();
             self.device
                 .emit(&press_mods)
@@ -65,18 +65,18 @@ impl UinputInjector {
             std::thread::sleep(pause);
         }
         self.device
-            .emit(&[InputEvent::new(EventType::KEY, key.0, 1)])
+            .emit(&[InputEvent::new(EventType::KEY.0, key.code(), 1)])
             .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
         std::thread::sleep(pause);
         self.device
-            .emit(&[InputEvent::new(EventType::KEY, key.0, 0)])
+            .emit(&[InputEvent::new(EventType::KEY.0, key.code(), 0)])
             .map_err(|e| DictateError::Injector(format!("uinput emit failed: {e}")))?;
         if !mods.is_empty() {
             std::thread::sleep(pause);
             let release_mods: Vec<InputEvent> = mods
                 .iter()
                 .rev()
-                .map(|&m| InputEvent::new(EventType::KEY, m.0, 0))
+                .map(|&m| InputEvent::new(EventType::KEY.0, m.code(), 0))
                 .collect();
             self.device
                 .emit(&release_mods)
@@ -95,11 +95,19 @@ impl TextInjector for UinputInjector {
         let pause = Duration::from_millis(3);
         for _ in 0..count {
             self.device
-                .emit(&[InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 1)])
+                .emit(&[InputEvent::new(
+                    EventType::KEY.0,
+                    KeyCode::KEY_BACKSPACE.code(),
+                    1,
+                )])
                 .map_err(|e| DictateError::Injector(format!("uinput backspace failed: {e}")))?;
             std::thread::sleep(pause);
             self.device
-                .emit(&[InputEvent::new(EventType::KEY, Key::KEY_BACKSPACE.0, 0)])
+                .emit(&[InputEvent::new(
+                    EventType::KEY.0,
+                    KeyCode::KEY_BACKSPACE.code(),
+                    0,
+                )])
                 .map_err(|e| DictateError::Injector(format!("uinput backspace failed: {e}")))?;
             std::thread::sleep(pause);
         }

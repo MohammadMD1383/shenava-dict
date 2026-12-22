@@ -389,7 +389,7 @@ impl SettingsApp {
             self.cancel_hotkey_capture(cx);
             return;
         }
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.capturing_hotkey = true;
         let cancel = Arc::new(AtomicBool::new(false));
         self.capture_cancel = Some(Arc::clone(&cancel));
@@ -804,7 +804,7 @@ impl SettingsApp {
         let service_supported = self.service_status.supported && self.service_status.installed;
 
         div()
-            .w(px(236.0))
+            .w(px(252.0))
             .flex_shrink_0()
             .h_full()
             .bg(t.sidebar_bg)
@@ -825,8 +825,11 @@ impl SettingsApp {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(px(8.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
                                     .flex()
                                     .flex_col()
                                     .child(
@@ -969,12 +972,16 @@ impl SettingsApp {
                         .gap(px(12.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
                                 .child(badge(st.state_label.clone(), status_tone, t))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
                                         .text_xs()
                                         .text_color(t.text_muted)
                                         .child(st.detail.clone()),
@@ -982,6 +989,7 @@ impl SettingsApp {
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
@@ -1584,6 +1592,7 @@ impl SettingsApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
@@ -1614,6 +1623,7 @@ impl SettingsApp {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .gap(px(8.0))
@@ -1951,6 +1961,8 @@ impl SettingsApp {
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -1982,6 +1994,7 @@ impl SettingsApp {
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap(px(12.0))
                         .child(
                             div()
                                 .text_xs()
@@ -2008,7 +2021,14 @@ impl SettingsApp {
                             .child(format!("Audio enumeration error: {err}")),
                     )
                 })
-                .child(device_list)
+                .child(
+                    div()
+                        .id("mic-device-scroll")
+                        .w_full()
+                        .max_h(px(220.0))
+                        .overflow_y_scroll()
+                        .child(device_list),
+                )
                 .child(
                     div()
                         .flex()
@@ -2069,16 +2089,18 @@ impl SettingsApp {
                                         .child("How transcribed text is typed into the focused window"),
                                 ),
                         )
-                        .child(segmented(
-                            "inj-backend",
-                            &inj_backends,
-                            &self.draft.injector.backend.to_ascii_lowercase(),
-                            t,
-                            cx.listener(|this, val: &String, _, cx| {
-                                this.draft.injector.backend = val.clone();
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            div().flex().items_center().child(segmented(
+                                "inj-backend",
+                                &inj_backends,
+                                &self.draft.injector.backend.to_ascii_lowercase(),
+                                t,
+                                cx.listener(|this, val: &String, _, cx| {
+                                    this.draft.injector.backend = val.clone();
+                                    cx.notify();
+                                }),
+                            )),
+                        ),
                 )
                 .child(setting_row(
                     t,
@@ -2512,6 +2534,8 @@ impl SettingsApp {
     fn render_diag_row(&self, label: &str, ok: bool, detail: String) -> AnyElement {
         let t = self.theme();
         div()
+            .w_full()
+            .min_w(px(0.0))
             .p(px(10.0))
             .rounded(px(8.0))
             .bg(t.input_bg)
@@ -2523,6 +2547,9 @@ impl SettingsApp {
             .gap(px(12.0))
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -2588,9 +2615,10 @@ impl SettingsApp {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .child(status_el)
+            .child(div().flex_1().min_w(px(0.0)).child(status_el))
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -2679,6 +2707,8 @@ impl Render for SettingsApp {
                 .gap(px(12.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(fg)
