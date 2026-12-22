@@ -95,7 +95,11 @@ pub fn recent_service_logs(lines: usize) -> Result<String> {
         let out = std::process::Command::new("journalctl")
             .args(["--user", "-u", SERVICE_NAME, "-n", &n, "--no-pager"])
             .output()
-            .map_err(|e| DictateError::Io(std::io::Error::other(format!("failed to run journalctl: {e}"))))?;
+            .map_err(|e| {
+                DictateError::Io(std::io::Error::other(format!(
+                    "failed to run journalctl: {e}"
+                )))
+            })?;
 
         let stdout = String::from_utf8_lossy(&out.stdout).to_string();
         if !out.status.success() {
@@ -124,7 +128,11 @@ fn run_systemctl(args: &[&str]) -> Result<()> {
     let out = std::process::Command::new("systemctl")
         .args(args)
         .output()
-        .map_err(|e| DictateError::Io(std::io::Error::other(format!("failed to run systemctl: {e}"))))?;
+        .map_err(|e| {
+            DictateError::Io(std::io::Error::other(format!(
+                "failed to run systemctl: {e}"
+            )))
+        })?;
 
     if out.status.success() {
         return Ok(());

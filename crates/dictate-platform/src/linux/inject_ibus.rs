@@ -9,9 +9,9 @@ use dictate_core::{DictateError, Result, TextInjector};
 #[cfg(test)]
 use serde::Serialize;
 use tokio::sync::Notify;
-use zbus::object_server::SignalEmitter;
 #[cfg(test)]
 use zbus::Type;
+use zbus::object_server::SignalEmitter;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Structure, Variant};
 
 const IBUS_BUS_NAME: &str = "org.freedesktop.IBus.Shenava";
@@ -29,42 +29,42 @@ const COMMIT_CHUNK_GAP: Duration = Duration::from_millis(10);
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusEngineDesc<'a>(
-    &'a str,                  // "IBusEngineDesc"
+    &'a str, // "IBusEngineDesc"
     HashMap<&'a str, Variant<'a>>,
-    &'a str,                  // name
-    &'a str,                  // longname
-    &'a str,                  // description
-    &'a str,                  // language
-    &'a str,                  // license
-    &'a str,                  // author
-    &'a str,                  // icon
-    &'a str,                  // layout
-    u32,                      // rank
-    &'a str,                  // hotkeys
-    &'a str,                  // symbol
-    &'a str,                  // setup
-    &'a str,                  // layout_variant
-    &'a str,                  // layout_option
-    &'a str,                  // version
-    &'a str,                  // textdomain
-    &'a str,                  // icon_prop_key
+    &'a str, // name
+    &'a str, // longname
+    &'a str, // description
+    &'a str, // language
+    &'a str, // license
+    &'a str, // author
+    &'a str, // icon
+    &'a str, // layout
+    u32,     // rank
+    &'a str, // hotkeys
+    &'a str, // symbol
+    &'a str, // setup
+    &'a str, // layout_variant
+    &'a str, // layout_option
+    &'a str, // version
+    &'a str, // textdomain
+    &'a str, // icon_prop_key
 );
 
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusComponent<'a>(
-    &'a str,                  // "IBusComponent"
+    &'a str, // "IBusComponent"
     HashMap<&'a str, Variant<'a>>,
-    &'a str,                  // name
-    &'a str,                  // description
-    &'a str,                  // version
-    &'a str,                  // license
-    &'a str,                  // author
-    &'a str,                  // homepage
-    &'a str,                  // textdomain
-    &'a str,                  // exec
-    Vec<Variant<'a>>,           // observed_paths
-    Vec<Variant<'a>>,           // engines
+    &'a str,          // name
+    &'a str,          // description
+    &'a str,          // version
+    &'a str,          // license
+    &'a str,          // author
+    &'a str,          // homepage
+    &'a str,          // textdomain
+    &'a str,          // exec
+    Vec<Variant<'a>>, // observed_paths
+    Vec<Variant<'a>>, // engines
 );
 
 #[cfg(test)]
@@ -72,16 +72,16 @@ struct IBusComponent<'a>(
 struct IBusAttribute<'a>(
     &'a str, // "IBusAttribute"
     HashMap<&'a str, Variant<'a>>,
-    u32,     // type (1 = UNDERLINE)
-    u32,     // value (1 = SINGLE)
-    u32,     // start_index
-    u32,     // end_index
+    u32, // type (1 = UNDERLINE)
+    u32, // value (1 = SINGLE)
+    u32, // start_index
+    u32, // end_index
 );
 
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusAttrList<'a>(
-    &'a str,        // "IBusAttrList"
+    &'a str, // "IBusAttrList"
     HashMap<&'a str, Variant<'a>>,
     Vec<Variant<'a>>, // attributes
 );
@@ -89,10 +89,10 @@ struct IBusAttrList<'a>(
 #[cfg(test)]
 #[derive(Serialize, Type)]
 struct IBusText<'a>(
-    &'a str,                  // "IBusText"
+    &'a str, // "IBusText"
     HashMap<&'a str, Variant<'a>>,
-    &'a str,                  // text
-    Variant<'a>,                // attrs (IBusAttrList)
+    &'a str,     // text
+    Variant<'a>, // attrs (IBusAttrList)
 );
 
 fn make_ibus_text_owned(text: &str, underline: bool) -> Variant<'static> {
@@ -780,10 +780,7 @@ mod tests {
             <IBusAttrList<'_> as Type>::SIGNATURE.to_string(),
             "(sa{sv}av)"
         );
-        assert_eq!(
-            <IBusText<'_> as Type>::SIGNATURE.to_string(),
-            "(sa{sv}sv)"
-        );
+        assert_eq!(<IBusText<'_> as Type>::SIGNATURE.to_string(), "(sa{sv}sv)");
     }
 
     #[test]
@@ -805,5 +802,53 @@ mod tests {
         let chunks = split_commit_chunks(&word, 15);
         assert_eq!(chunks.concat(), word);
         assert!(chunks.iter().all(|c| c.len() <= 15 && !c.is_empty()));
+    }
+
+    #[test]
+    fn chunking_prefers_whitespace_and_always_progresses() {
+        assert_eq!(split_commit_chunks("", 8), vec![""]);
+        assert_eq!(split_commit_chunks("short", 8), vec!["short"]);
+        assert_eq!(split_commit_chunks("unlimited", 0), vec!["unlimited"]);
+        assert_eq!(
+            split_commit_chunks("aaaa bbbb cccc", 6),
+            vec!["aaaa ", "bbbb ", "cccc"]
+        );
+        // A character wider than the limit is emitted whole.
+        assert_eq!(split_commit_chunks("آآ", 1), vec!["آ", "آ"]);
+    }
+
+    fn parse_bus(tag: &str, body: &str) -> Option<String> {
+        let path = std::env::temp_dir().join(format!("shenava_ibus_{tag}_{}", std::process::id()));
+        fs::write(&path, body).unwrap();
+        let parsed = parse_ibus_bus_file(&path);
+        let _ = fs::remove_file(&path);
+        parsed
+    }
+
+    #[test]
+    fn bus_file_yields_the_address_of_a_live_daemon() {
+        let body = format!(
+            "# comment\nIBUS_ADDRESS=unix:abstract=/tmp/x,guid=1\nIBUS_DAEMON_PID={}\n",
+            std::process::id()
+        );
+        assert_eq!(
+            parse_bus("live", &body).as_deref(),
+            Some("unix:abstract=/tmp/x,guid=1")
+        );
+    }
+
+    #[test]
+    fn bus_file_rejects_stale_or_incomplete_entries() {
+        assert_eq!(parse_bus("noaddr", "IBUS_DAEMON_PID=1\n"), None);
+        let dead = "IBUS_ADDRESS=unix:abstract=/tmp/x\nIBUS_DAEMON_PID=4294967295\n";
+        assert_eq!(parse_bus("dead", dead), None);
+        let gone = "IBUS_ADDRESS=unix:path=/nonexistent/shenava-test.sock,guid=1\n";
+        assert_eq!(parse_bus("gone", gone), None);
+    }
+
+    #[test]
+    fn missing_bus_file_is_ignored() {
+        let path = PathBuf::from("/nonexistent/shenava-test-bus");
+        assert_eq!(parse_ibus_bus_file(&path), None);
     }
 }

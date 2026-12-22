@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "dictate-core",
@@ -1263,7 +1263,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "directories",
  "flate2",
@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "dictate-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dictate-core",
  "evdev",
@@ -1316,6 +1316,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "windows-sys 0.61.2",
  "zbus 6.8.0",
 ]
 

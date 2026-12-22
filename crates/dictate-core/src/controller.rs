@@ -164,7 +164,8 @@ impl DictationController {
                             });
                         }
                         if self.config.notifications.show_recording_status {
-                            self.notifier.notify("Listening…", "Hold key while speaking");
+                            self.notifier
+                                .notify("Listening…", "Hold key while speaking");
                         }
                         tracing::debug!("recording started");
                         state = State::Recording {
@@ -180,7 +181,9 @@ impl DictationController {
                         ..
                     } => {
                         // User re-pressed during the release tail window — keep the session alive seamlessly.
-                        tracing::debug!("hotkey re-pressed during release tail; continuing recording");
+                        tracing::debug!(
+                            "hotkey re-pressed during release tail; continuing recording"
+                        );
                         state = State::Recording {
                             started_at,
                             streaming,
@@ -243,10 +246,10 @@ impl DictationController {
                                 }
                                 let can_emit_live = self.injector.supports_live_while_held()
                                     || !trigger_is_bare_modifier;
-                                match self.asr.start_session(
-                                    &self.config.asr.languages,
-                                    self.config.asr.beam,
-                                ) {
+                                match self
+                                    .asr
+                                    .start_session(&self.config.asr.languages, self.config.asr.beam)
+                                {
                                     Ok(session) => {
                                         *streaming = Some(StreamingState {
                                             session,
@@ -298,13 +301,8 @@ impl DictationController {
                         }
                     }
                 },
-                Err(RecvTimeoutError::Disconnected) => {
-                    if !matches!(state, State::Idle) {
-                        let _ = self.audio.stop();
-                        let _ = self.injector.end_session();
-                    }
-                    break;
-                }
+                // Teardown of an in-progress recording happens once, after the loop.
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
 
@@ -386,7 +384,10 @@ impl DictationController {
             // redecode guard or VAD silence drop on the very end of an utterance).
             if !finish_committed && !st.last_open_partial.is_empty() {
                 let rescued = std::mem::take(&mut st.last_open_partial);
-                tracing::debug!(chars = rescued.chars().count(), "rescuing uncommitted trailing partial");
+                tracing::debug!(
+                    chars = rescued.chars().count(),
+                    "rescuing uncommitted trailing partial"
+                );
                 apply_stream_updates(
                     &mut *self.injector,
                     &mut st,
@@ -413,7 +414,9 @@ impl DictationController {
             } else {
                 // Clear any leftover uncommitted text if nothing replaced it
                 if !st.displayed_open.is_empty() {
-                    let _ = self.injector.delete_chars(st.displayed_open.chars().count());
+                    let _ = self
+                        .injector
+                        .delete_chars(st.displayed_open.chars().count());
                     st.displayed_open.clear();
                 } else if st.has_native_preedit {
                     let _ = self.injector.update_preedit("");
@@ -809,10 +812,7 @@ mod tests {
         drop(tx);
         handle.join().unwrap().unwrap();
 
-        assert_eq!(
-            *events.lock().unwrap(),
-            vec!["BEGIN", "TXT:سلام ", "END"]
-        );
+        assert_eq!(*events.lock().unwrap(), vec!["BEGIN", "TXT:سلام ", "END"]);
         assert!(asr.is_loaded());
     }
 
@@ -846,8 +846,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -900,8 +899,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -918,10 +916,7 @@ mod tests {
         handle.join().unwrap().unwrap();
 
         let ev = events.lock().unwrap().clone();
-        assert_eq!(
-            ev,
-            vec!["BEGIN", "TXT:سلان", "BS:1", "TXT:م", "END"]
-        );
+        assert_eq!(ev, vec!["BEGIN", "TXT:سلان", "BS:1", "TXT:م", "END"]);
     }
 
     #[test]
@@ -944,8 +939,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
 
@@ -996,8 +990,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1056,8 +1049,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1082,7 +1074,10 @@ mod tests {
         assert_eq!(ev.iter().filter(|e| e.as_str() == "BEGIN").count(), 1);
         assert_eq!(ev.iter().filter(|e| e.as_str() == "END").count(), 1);
         assert_eq!(
-            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            ev.iter()
+                .filter(|e| e.starts_with("TXT:"))
+                .cloned()
+                .collect::<Vec<_>>(),
             vec!["TXT:بخش اول و دوم"]
         );
     }
@@ -1133,10 +1128,7 @@ mod tests {
             false,
         );
 
-        assert_eq!(
-            *events.lock().unwrap(),
-            vec!["TXT:سلام.", "PRE: خوبی"]
-        );
+        assert_eq!(*events.lock().unwrap(), vec!["TXT:سلام.", "PRE: خوبی"]);
     }
 
     #[test]
@@ -1169,8 +1161,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1188,7 +1179,10 @@ mod tests {
 
         let ev = events.lock().unwrap().clone();
         assert_eq!(
-            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            ev.iter()
+                .filter(|e| e.starts_with("TXT:"))
+                .cloned()
+                .collect::<Vec<_>>(),
             vec!["TXT:ممنون"]
         );
     }

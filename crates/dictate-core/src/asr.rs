@@ -120,7 +120,12 @@ impl AsrEngine for TinyAsrEngine {
         Ok(models.langs().into_iter().map(str::to_string).collect())
     }
 
-    fn transcribe(&self, audio_16k: &[f32], languages: &[String], beam: usize) -> Result<Transcript> {
+    fn transcribe(
+        &self,
+        audio_16k: &[f32],
+        languages: &[String],
+        beam: usize,
+    ) -> Result<Transcript> {
         let audio_duration =
             Duration::from_secs_f64(audio_16k.len() as f64 / tinyasr::SAMPLE_RATE as f64);
         if audio_16k.is_empty() {

@@ -76,7 +76,9 @@ pub fn data_dir() -> Result<PathBuf> {
 }
 
 pub fn find_preset(name: &str) -> Option<&'static ModelPreset> {
-    PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    PRESETS
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
 }
 
 pub const SYSTEM_MODELS_DIRS: &[&str] = &[
@@ -242,4 +244,44 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An unparsable URL makes any download attempt fail without using the network.
+    const ABC_SPEC: ModelFileSpec = ModelFileSpec {
+        filename: "abc.bin",
+        url: "not a url",
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        size_bytes: 3,
+    };
+
+    fn temp_file(tag: &str, body: &[u8]) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("shenava_ensure_{tag}_{}.bin", std::process::id()));
+        fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn verified_file_is_not_downloaded_again() {
+        let dest = temp_file("ok", b"abc");
+        let mut calls = 0;
+        let res = ensure_file(&ABC_SPEC, &dest, &mut |_: &str, _: u64, _: u64| calls += 1);
+        let _ = fs::remove_file(&dest);
+        res.unwrap();
+        assert_eq!(calls, 0);
+    }
+
+    #[test]
+    fn corrupt_file_triggers_a_download_and_survives_its_failure() {
+        let dest = temp_file("bad", b"abd");
+        let res = ensure_file(&ABC_SPEC, &dest, &mut |_: &str, _: u64, _: u64| {});
+        let kept = fs::read(&dest).unwrap();
+        let _ = fs::remove_file(&dest);
+        assert!(matches!(res, Err(DictateError::Http(_))));
+        assert_eq!(kept, b"abd");
+    }
 }

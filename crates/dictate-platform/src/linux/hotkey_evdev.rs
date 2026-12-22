@@ -105,7 +105,8 @@ impl HotkeyListener for EvdevHotkeyListener {
             let mut failed_paths: Vec<PathBuf> = Vec::new();
             for (idx, (path, dev)) in devices.iter_mut().enumerate() {
                 let revents = poll_fds[idx].revents().unwrap_or(PollFlags::empty());
-                if revents.intersects(PollFlags::POLLERR | PollFlags::POLLHUP | PollFlags::POLLNVAL) {
+                if revents.intersects(PollFlags::POLLERR | PollFlags::POLLHUP | PollFlags::POLLNVAL)
+                {
                     failed_paths.push(path.clone());
                     continue;
                 }
@@ -162,8 +163,8 @@ impl HotkeyListener for EvdevHotkeyListener {
                 // Re-evaluate active state ONLY against remaining devices so an unrelated
                 // device disconnect never aborts an active hold on a healthy keyboard.
                 let is_held = |k: KeyCode| held_by_dev.values().any(|s| s.contains(&k));
-                let now_active = is_held(self.trigger_key)
-                    && self.trigger_modifiers.iter().all(|&m| is_held(m));
+                let now_active =
+                    is_held(self.trigger_key) && self.trigger_modifiers.iter().all(|&m| is_held(m));
                 if active && !now_active {
                     active = false;
                     let _ = tx.send(HotkeyEvent::Released);
@@ -283,7 +284,9 @@ pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>
             Ok(_) => {}
             Err(nix::errno::Errno::EINTR) => continue,
             Err(e) => {
-                return Err(DictateError::Hotkey(format!("evdev capture poll error: {e}")));
+                return Err(DictateError::Hotkey(format!(
+                    "evdev capture poll error: {e}"
+                )));
             }
         }
 
@@ -308,7 +311,8 @@ pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>
                             if is_modifier_key(kname) {
                                 held_modifiers.insert(kname);
                             } else {
-                                let mut mods: Vec<KeyName> = held_modifiers.iter().copied().collect();
+                                let mut mods: Vec<KeyName> =
+                                    held_modifiers.iter().copied().collect();
                                 mods.sort_by_key(|m| modifier_sort_order(*m));
                                 return Ok(Some(KeyTrigger {
                                     modifiers: mods,
@@ -331,4 +335,45 @@ pub fn capture_next_hotkey(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigger>
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod pure_logic_tests {
+    use super::*;
+
+    #[test]
+    fn watched_keys_put_the_trigger_first_without_duplicates() {
+        let keys = watched_keys(
+            KeyCode::KEY_SPACE,
+            &[
+                KeyCode::KEY_LEFTCTRL,
+                KeyCode::KEY_SPACE,
+                KeyCode::KEY_LEFTCTRL,
+            ],
+        );
+        assert_eq!(keys, vec![KeyCode::KEY_SPACE, KeyCode::KEY_LEFTCTRL]);
+    }
+
+    #[test]
+    fn captured_modifiers_sort_ctrl_alt_shift_super() {
+        let mut mods = vec![
+            KeyName::RightSuper,
+            KeyName::LeftShift,
+            KeyName::RightAlt,
+            KeyName::LeftCtrl,
+        ];
+        assert!(mods.iter().all(|&m| is_modifier_key(m)));
+        mods.sort_by_key(|&m| modifier_sort_order(m));
+        assert_eq!(
+            mods,
+            vec![
+                KeyName::LeftCtrl,
+                KeyName::RightAlt,
+                KeyName::LeftShift,
+                KeyName::RightSuper,
+            ]
+        );
+        assert!(!is_modifier_key(KeyName::CapsLock));
+        assert!(!is_modifier_key(KeyName::Space));
+    }
 }

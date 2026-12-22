@@ -94,9 +94,8 @@ impl StreamingResampler {
         {
             return Vec::new();
         }
-        let target_total =
-            ((self.total_input as u64 * self.to_rate as u64) / self.from_rate as u64).max(1)
-                as usize;
+        let target_total = ((self.total_input as u64 * self.to_rate as u64) / self.from_rate as u64)
+            .max(1) as usize;
         if self.total_output >= target_total {
             return Vec::new();
         }
@@ -299,8 +298,9 @@ pub fn write_wav_16k_mono(path: &Path, samples: &[f32]) -> Result<()> {
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut writer = hound::WavWriter::create(path, spec)
-        .map_err(|e| DictateError::Audio(format!("failed to create WAV {}: {e}", path.display())))?;
+    let mut writer = hound::WavWriter::create(path, spec).map_err(|e| {
+        DictateError::Audio(format!("failed to create WAV {}: {e}", path.display()))
+    })?;
     for &s in samples {
         let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
         writer
@@ -367,7 +367,10 @@ mod tests {
         let out = resample_linear(&input, 48_000, 16_000);
         // Inspect steady-state interior away from edges
         let rms = (out[500..15_500].iter().map(|&s| s * s).sum::<f32>() / 15_000.0).sqrt();
-        assert!(rms < 0.02, "expected strong anti-aliasing attenuation, got rms={rms}");
+        assert!(
+            rms < 0.02,
+            "expected strong anti-aliasing attenuation, got rms={rms}"
+        );
     }
 
     #[test]
@@ -392,6 +395,9 @@ mod tests {
         let mut cond2 = AudioConditioner::new();
         cond2.process(&mut quiet_noise);
         let noise_peak = quiet_noise.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
-        assert!(noise_peak <= 0.003, "noise should not be boosted: peak={noise_peak}");
+        assert!(
+            noise_peak <= 0.003,
+            "noise should not be boosted: peak={noise_peak}"
+        );
     }
 }

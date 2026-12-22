@@ -35,9 +35,8 @@ pub fn is_wayland_session() -> bool {
 }
 
 fn which_exists(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file())
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
 }
 
 pub fn capture_snapshot() -> ClipboardSnapshot {

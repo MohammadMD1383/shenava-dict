@@ -97,14 +97,9 @@ fn send_combo_once(
     key: evdev::KeyCode,
 ) -> Result<()> {
     sess.rt.block_on(async {
-        let proxy = zbus::Proxy::new(
-            &sess.conn,
-            PORTAL_BUS,
-            PORTAL_PATH,
-            REMOTE_DESKTOP_IFACE,
-        )
-        .await
-        .map_err(|e| DictateError::Injector(format!("RemoteDesktop proxy error: {e}")))?;
+        let proxy = zbus::Proxy::new(&sess.conn, PORTAL_BUS, PORTAL_PATH, REMOTE_DESKTOP_IFACE)
+            .await
+            .map_err(|e| DictateError::Injector(format!("RemoteDesktop proxy error: {e}")))?;
 
         let empty: HashMap<&str, Variant<'_>> = HashMap::new();
         for &m in mods {

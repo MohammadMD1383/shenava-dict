@@ -203,7 +203,10 @@ impl Config {
             if sys_cfg.exists() && path != sys_cfg {
                 let raw = fs::read_to_string(sys_cfg)?;
                 let cfg: Config = toml::from_str(&raw).map_err(|e| {
-                    DictateError::Config(format!("invalid system config at {}: {e}", sys_cfg.display()))
+                    DictateError::Config(format!(
+                        "invalid system config at {}: {e}",
+                        sys_cfg.display()
+                    ))
                 })?;
                 cfg.validate()?;
                 fs::write(path, raw)?;
@@ -213,8 +216,9 @@ impl Config {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(path)?;
-        let cfg: Config = toml::from_str(&raw)
-            .map_err(|e| DictateError::Config(format!("invalid config at {}: {e}", path.display())))?;
+        let cfg: Config = toml::from_str(&raw).map_err(|e| {
+            DictateError::Config(format!("invalid config at {}: {e}", path.display()))
+        })?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -234,9 +238,7 @@ impl Config {
             ));
         }
 
-        if self.asr.languages.is_empty()
-            || self.asr.languages.iter().any(|l| l.trim().is_empty())
-        {
+        if self.asr.languages.is_empty() || self.asr.languages.iter().any(|l| l.trim().is_empty()) {
             return Err(DictateError::Config(
                 "asr.languages must contain at least one non-empty language code".to_string(),
             ));
@@ -557,7 +559,9 @@ impl KeyTrigger {
             .filter(|s| !s.is_empty())
             .collect();
         if parts.is_empty() {
-            return Err(DictateError::Config("hotkey.key cannot be empty".to_string()));
+            return Err(DictateError::Config(
+                "hotkey.key cannot be empty".to_string(),
+            ));
         }
         let mut parsed: Vec<KeyName> = parts
             .into_iter()
@@ -592,11 +596,7 @@ impl KeyTrigger {
     }
 
     pub fn to_config_string(&self) -> String {
-        let mut parts: Vec<String> = self
-            .modifiers
-            .iter()
-            .map(KeyName::canonical_name)
-            .collect();
+        let mut parts: Vec<String> = self.modifiers.iter().map(KeyName::canonical_name).collect();
         parts.push(self.key.canonical_name());
         parts.join("+")
     }

@@ -286,9 +286,41 @@ fn install_systemd_user_service() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn install_systemd_user_service() -> Result<()> {
-    println!("Systemd user service installation is only applicable on Linux.");
+    let home = std::env::var("HOME").context("HOME is not set")?;
+    let agents = PathBuf::from(home).join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents)?;
+    let plist_path = agents.join("io.github.shenavadict.daemon.plist");
+    let exe = std::env::current_exe()?
+        .to_string_lossy()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.shenavadict.daemon</string>
+  <key>ProgramArguments</key><array><string>{exe}</string><string>daemon</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+</dict>
+</plist>
+"#
+    );
+    fs::write(&plist_path, plist)?;
+    println!("Installed LaunchAgent: {}", plist_path.display());
+    println!(
+        "Start it now with: launchctl load -w \"{}\"",
+        plist_path.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn install_systemd_user_service() -> Result<()> {
+    println!("Use the installer's \"start at login\" option on this platform.");
     Ok(())
 }
 
@@ -297,7 +329,11 @@ fn cmd_doctor(cfg_path: &PathBuf) -> Result<()> {
     println!(
         "Config: {} ({})",
         cfg_path.display(),
-        if cfg_path.exists() { "exists" } else { "not created yet" }
+        if cfg_path.exists() {
+            "exists"
+        } else {
+            "not created yet"
+        }
     );
     let config = if cfg_path.exists() {
         Config::load_or_create(cfg_path)?
@@ -352,7 +388,11 @@ fn cmd_model(action: ModelAction) -> Result<()> {
                 Some(d) => download_preset_to(&preset, &d, &mut on_prog)?,
                 None => download_preset(&preset, &mut on_prog)?,
             };
-            println!("\nDownloaded:\n  {}\n  {}", paths.asr.display(), paths.vad.display());
+            println!(
+                "\nDownloaded:\n  {}\n  {}",
+                paths.asr.display(),
+                paths.vad.display()
+            );
         }
         ModelAction::Path => {
             println!("{}", models_dir()?.display());
@@ -379,7 +419,10 @@ fn cmd_config(cfg_path: &PathBuf, action: ConfigAction) -> Result<()> {
 fn cmd_gui(explicit_cfg: Option<&PathBuf>) -> Result<()> {
     let sibling = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|dir| dir.join("shenava-dict-gui")))
+        .and_then(|p| {
+            p.parent()
+                .map(|dir| dir.join(format!("shenava-dict-gui{}", std::env::consts::EXE_SUFFIX)))
+        })
         .filter(|p| p.is_file());
 
     let bin = sibling.unwrap_or_else(|| PathBuf::from("shenava-dict-gui"));
@@ -415,9 +458,19 @@ fn cmd_test_file(cfg_path: &PathBuf, wav_path: &PathBuf, langs: Vec<String>) -> 
         0.0
     };
     println!("Supported languages: {:?}", supported);
-    println!("Detected language:   {}", tr.language.as_deref().unwrap_or("none"));
-    println!("Audio duration:      {:.2}s", tr.audio_duration.as_secs_f64());
-    println!("Decode duration:     {:.0}ms (RTF {:.3})", tr.decode_duration.as_secs_f64() * 1000.0, rtf);
+    println!(
+        "Detected language:   {}",
+        tr.language.as_deref().unwrap_or("none")
+    );
+    println!(
+        "Audio duration:      {:.2}s",
+        tr.audio_duration.as_secs_f64()
+    );
+    println!(
+        "Decode duration:     {:.0}ms (RTF {:.3})",
+        tr.decode_duration.as_secs_f64() * 1000.0,
+        rtf
+    );
     println!("Transcript:          {}", tr.text);
     Ok(())
 }
@@ -433,7 +486,10 @@ fn cmd_test_mic(cfg_path: &PathBuf, seconds: u64, langs: Vec<String>) -> Result<
     audio.start()?;
     std::thread::sleep(Duration::from_secs(seconds));
     let samples = audio.stop()?;
-    println!("Stopped recording ({} samples). Transcribing...", samples.len());
+    println!(
+        "Stopped recording ({} samples). Transcribing...",
+        samples.len()
+    );
 
     let use_langs = if langs.is_empty() {
         config.asr.languages.clone()
@@ -442,7 +498,10 @@ fn cmd_test_mic(cfg_path: &PathBuf, seconds: u64, langs: Vec<String>) -> Result<
     };
     let tr = engine.transcribe(&samples, &use_langs, config.asr.beam)?;
     println!("Language:   {}", tr.language.as_deref().unwrap_or("none"));
-    println!("Decode:     {:.0}ms", tr.decode_duration.as_secs_f64() * 1000.0);
+    println!(
+        "Decode:     {:.0}ms",
+        tr.decode_duration.as_secs_f64() * 1000.0
+    );
     println!("Transcript: {}", tr.text);
     Ok(())
 }
@@ -459,7 +518,9 @@ fn cmd_test_inject(cfg_path: &PathBuf, text: &str, delay_ms: u64) -> Result<()> 
     injector.inject_text(text)?;
     injector.end_session()?;
     // Allow delayed clipboard restore thread (if fallback was used) to finish before exit
-    std::thread::sleep(Duration::from_millis(config.injector.restore_delay_ms + 100));
+    std::thread::sleep(Duration::from_millis(
+        config.injector.restore_delay_ms + 100,
+    ));
     println!("Injected.");
     Ok(())
 }

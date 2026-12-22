@@ -20,7 +20,9 @@ pub fn next_token(prefix: &str) -> String {
 
 pub fn ensure_desktop_file() -> Result<PathBuf> {
     let sys_candidates = [
-        PathBuf::from(format!("/usr/local/share/applications/{PORTAL_APP_ID}.desktop")),
+        PathBuf::from(format!(
+            "/usr/local/share/applications/{PORTAL_APP_ID}.desktop"
+        )),
         PathBuf::from(format!("/usr/share/applications/{PORTAL_APP_ID}.desktop")),
     ];
     for p in sys_candidates {
@@ -84,7 +86,9 @@ pub fn predicted_request_path(conn: &Connection, token: &str) -> Result<String> 
         .unique_name()
         .ok_or_else(|| DictateError::Hotkey("D-Bus connection has no unique name".to_string()))?;
     let sender = unique.as_str().trim_start_matches(':').replace('.', "_");
-    Ok(format!("/org/freedesktop/portal/desktop/request/{sender}/{token}"))
+    Ok(format!(
+        "/org/freedesktop/portal/desktop/request/{sender}/{token}"
+    ))
 }
 
 pub async fn call_portal_request<F, Fut>(
@@ -106,10 +110,9 @@ where
     .await
     .map_err(|e| DictateError::Hotkey(format!("failed to create Request proxy: {e}")))?;
 
-    let mut stream = req_proxy
-        .receive_signal("Response")
-        .await
-        .map_err(|e| DictateError::Hotkey(format!("failed to subscribe to Request.Response: {e}")))?;
+    let mut stream = req_proxy.receive_signal("Response").await.map_err(|e| {
+        DictateError::Hotkey(format!("failed to subscribe to Request.Response: {e}"))
+    })?;
 
     let _returned_path = call(token.to_string())
         .await
@@ -127,7 +130,9 @@ where
 
     match code {
         0 => Ok(results),
-        1 => Err(DictateError::Hotkey("portal request cancelled by user".to_string())),
+        1 => Err(DictateError::Hotkey(
+            "portal request cancelled by user".to_string(),
+        )),
         other => Err(DictateError::Hotkey(format!(
             "portal request failed with response code {other}"
         ))),
@@ -155,7 +160,8 @@ pub fn has_portal_interface(interface: &str) -> bool {
         else {
             return false;
         };
-        let res: std::result::Result<OwnedVariant, _> = proxy.call("Get", &(interface, "version")).await;
+        let res: std::result::Result<OwnedVariant, _> =
+            proxy.call("Get", &(interface, "version")).await;
         res.is_ok()
     })
 }

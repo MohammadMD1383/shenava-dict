@@ -7,9 +7,15 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN_SRC="$ROOT_DIR/target/release/shenava-dict"
-GUI_SRC="$ROOT_DIR/target/release/shenava-dict-gui"
-TARGET_USER="${SUDO_USER:-$USER}"
+# Release tarballs ship prebuilt binaries in bin/; a source checkout uses target/release.
+BIN_DIR="$ROOT_DIR/bin"
+[[ -x "$BIN_DIR/shenava-dict" ]] || BIN_DIR="$ROOT_DIR/target/release"
+BIN_SRC="$BIN_DIR/shenava-dict"
+GUI_SRC="$BIN_DIR/shenava-dict-gui"
+TARGET_USER="${SUDO_USER:-${USER:-root}}"
+if [[ -n "${PKEXEC_UID:-}" ]]; then
+    TARGET_USER="$(id -nu "$PKEXEC_UID")"
+fi
 
 if [[ ! -x "$BIN_SRC" ]]; then
     echo "Release binary not found at $BIN_SRC"

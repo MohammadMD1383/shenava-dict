@@ -18,15 +18,7 @@ impl Notifier for NotifySendNotifier {
             return;
         }
         let _ = Command::new("notify-send")
-            .args([
-                "-a",
-                "shenava-dict",
-                "-t",
-                "2500",
-                "--",
-                summary,
-                body,
-            ])
+            .args(["-a", "shenava-dict", "-t", "2500", "--", summary, body])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

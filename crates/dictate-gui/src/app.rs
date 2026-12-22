@@ -22,7 +22,10 @@ use gpui::{
 
 use crate::text_input::TextInput;
 use crate::theme::{Theme, ThemeMode};
-use crate::widgets::{BadgeTone, ButtonVariant, badge, btn, card, keycap, segmented, setting_row, stepper, toggle_switch};
+use crate::widgets::{
+    BadgeTone, ButtonVariant, badge, btn, card, keycap, segmented, setting_row, stepper,
+    toggle_switch,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -68,11 +71,7 @@ enum ToastKind {
 #[derive(Debug, Clone)]
 enum DownloadState {
     Idle,
-    Downloading {
-        file: String,
-        done: u64,
-        total: u64,
-    },
+    Downloading { file: String, done: u64, total: u64 },
     Error(String),
 }
 
@@ -431,10 +430,8 @@ impl SettingsApp {
                                 // Either cancelled or no evdev devices; if GPUI already caught it, capturing_hotkey is false.
                             }
                             Err(e) => {
-                                this.toast = Some((
-                                    ToastKind::Error,
-                                    format!("Hotkey capture error: {e}"),
-                                ));
+                                this.toast =
+                                    Some((ToastKind::Error, format!("Hotkey capture error: {e}")));
                             }
                         }
                         cx.notify();
@@ -777,7 +774,8 @@ impl SettingsApp {
                     .when(!active, |d| d.hover(|s| s.bg(t.elevated_bg)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_tab = tab;
-                        this.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                        this.content_scroll
+                            .set_offset(gpui::point(px(0.0), px(0.0)));
                         if tab == Tab::Diagnostics {
                             this.refresh_diagnostics_sync();
                         } else if tab == Tab::Overview {
@@ -785,17 +783,11 @@ impl SettingsApp {
                         }
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .w(px(3.0))
-                            .h(px(16.0))
-                            .rounded(px(2.0))
-                            .bg(if active {
-                                t.accent
-                            } else {
-                                gpui::transparent_black()
-                            }),
-                    )
+                    .child(div().w(px(3.0)).h(px(16.0)).rounded(px(2.0)).bg(if active {
+                        t.accent
+                    } else {
+                        gpui::transparent_black()
+                    }))
                     .child(tab.label()),
             );
         }
@@ -868,7 +860,9 @@ impl SettingsApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(div().w(px(9.0)).h(px(9.0)).rounded(px(5.0)).bg(dot_color))
+                                    .child(
+                                        div().w(px(9.0)).h(px(9.0)).rounded(px(5.0)).bg(dot_color),
+                                    )
                                     .child(
                                         div()
                                             .text_xs()
@@ -926,17 +920,13 @@ impl SettingsApp {
                         cx.listener(|this, _, _, cx| this.toggle_theme(cx)),
                     ))
                     .child(
-                        div()
-                            .px(px(4.0))
-                            .text_xs()
-                            .text_color(t.text_muted)
-                            .child(
-                                self.config_path
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("config.toml")
-                                    .to_string(),
-                            ),
+                        div().px(px(4.0)).text_xs().text_color(t.text_muted).child(
+                            self.config_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("config.toml")
+                                .to_string(),
+                        ),
                     ),
             )
             .into_any_element()
@@ -1136,7 +1126,10 @@ impl SettingsApp {
             .child(card(
                 t,
                 "Microphone & Injector",
-                Some(&format!("Injector backend: {}", self.draft.injector.backend)),
+                Some(&format!(
+                    "Injector backend: {}",
+                    self.draft.injector.backend
+                )),
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
@@ -1177,8 +1170,10 @@ impl SettingsApp {
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(logs_text.clone()));
-                                this.toast =
-                                    Some((ToastKind::Info, "Copied logs to clipboard.".to_string()));
+                                this.toast = Some((
+                                    ToastKind::Info,
+                                    "Copied logs to clipboard.".to_string(),
+                                ));
                                 cx.notify();
                             }),
                         )),
@@ -1212,7 +1207,11 @@ impl SettingsApp {
 
     fn render_keycaps(&self, spec: &str) -> AnyElement {
         let t = self.theme();
-        let parts: Vec<&str> = spec.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let parts: Vec<&str> = spec
+            .split('+')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
         let mut row = div().flex().items_center().gap(px(6.0));
         for (i, part) in parts.iter().enumerate() {
             if i > 0 {
@@ -1232,7 +1231,14 @@ impl SettingsApp {
                 .map(|tr| tr.is_bare_modifier())
                 .unwrap_or(false);
 
-        let presets = ["RightAlt", "RightCtrl", "F9", "Pause", "Super+Space", "Ctrl+Alt+D"];
+        let presets = [
+            "RightAlt",
+            "RightCtrl",
+            "F9",
+            "Pause",
+            "Super+Space",
+            "Ctrl+Alt+D",
+        ];
         let mut preset_row = div().flex().flex_wrap().gap(px(8.0));
         for (idx, preset) in presets.iter().enumerate() {
             let active = self.draft.hotkey.key.eq_ignore_ascii_case(preset);
@@ -1458,7 +1464,9 @@ impl SettingsApp {
         let mode_card = card(
             t,
             "Dictation Mode",
-            Some("Choose live streaming words as you speak or single-pass transcription on release."),
+            Some(
+                "Choose live streaming words as you speak or single-pass transcription on release.",
+            ),
             div()
                 .grid()
                 .grid_cols(2)
@@ -1498,7 +1506,11 @@ impl SettingsApp {
                         .gap(px(8.0))
                         .child(btn(
                             "lang-fa",
-                            if has_fa { "✓ Persian (fa)" } else { "Persian (fa)" },
+                            if has_fa {
+                                "✓ Persian (fa)"
+                            } else {
+                                "Persian (fa)"
+                            },
                             if has_fa {
                                 ButtonVariant::Primary
                             } else {
@@ -1521,7 +1533,11 @@ impl SettingsApp {
                         ))
                         .child(btn(
                             "lang-en",
-                            if has_en { "✓ English (en)" } else { "English (en)" },
+                            if has_en {
+                                "✓ English (en)"
+                            } else {
+                                "English (en)"
+                            },
                             if has_en {
                                 ButtonVariant::Primary
                             } else {
@@ -1629,7 +1645,11 @@ impl SettingsApp {
                             .gap(px(8.0))
                             .child(btn(
                                 SharedString::from(format!("preset-select-{idx}")),
-                                if is_selected { "Selected" } else { "Use Preset" },
+                                if is_selected {
+                                    "Selected"
+                                } else {
+                                    "Use Preset"
+                                },
                                 if is_selected {
                                     ButtonVariant::Primary
                                 } else {
@@ -1674,17 +1694,12 @@ impl SettingsApp {
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(t.accent)
-                                .child(format!(
-                                    "Downloading {file}: {:.1} / {:.1} MiB ({:.0}%)",
-                                    *done as f64 / (1024.0 * 1024.0),
-                                    *total as f64 / (1024.0 * 1024.0),
-                                    frac * 100.0
-                                )),
-                        )
+                        .child(div().text_xs().text_color(t.accent).child(format!(
+                            "Downloading {file}: {:.1} / {:.1} MiB ({:.0}%)",
+                            *done as f64 / (1024.0 * 1024.0),
+                            *total as f64 / (1024.0 * 1024.0),
+                            frac * 100.0
+                        )))
                         .child(
                             div()
                                 .w_full()
@@ -1995,12 +2010,10 @@ impl SettingsApp {
                         .items_center()
                         .justify_between()
                         .gap(px(12.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(t.text_muted)
-                                .child(format!("{} input device(s) detected", self.audio_devices.len())),
-                        )
+                        .child(div().text_xs().text_color(t.text_muted).child(format!(
+                            "{} input device(s) detected",
+                            self.audio_devices.len()
+                        )))
                         .child(btn(
                             "mic-refresh",
                             "Refresh Microphones",
@@ -2082,25 +2095,20 @@ impl SettingsApp {
                                         .text_color(t.text)
                                         .child("Injector Backend"),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(t.text_muted)
-                                        .child("How transcribed text is typed into the focused window"),
-                                ),
+                                .child(div().text_xs().text_color(t.text_muted).child(
+                                    "How transcribed text is typed into the focused window",
+                                )),
                         )
-                        .child(
-                            div().flex().items_center().child(segmented(
-                                "inj-backend",
-                                &inj_backends,
-                                &self.draft.injector.backend.to_ascii_lowercase(),
-                                t,
-                                cx.listener(|this, val: &String, _, cx| {
-                                    this.draft.injector.backend = val.clone();
-                                    cx.notify();
-                                }),
-                            )),
-                        ),
+                        .child(div().flex().items_center().child(segmented(
+                            "inj-backend",
+                            &inj_backends,
+                            &self.draft.injector.backend.to_ascii_lowercase(),
+                            t,
+                            cx.listener(|this, val: &String, _, cx| {
+                                this.draft.injector.backend = val.clone();
+                                cx.notify();
+                            }),
+                        ))),
                 )
                 .child(setting_row(
                     t,
@@ -2370,26 +2378,24 @@ impl SettingsApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    div().flex().items_center().gap(px(10.0)).child(btn(
-                        "mic-test-btn",
-                        if is_recording {
-                            "Stop & Transcribe"
-                        } else if is_transcribing {
-                            "Transcribing..."
-                        } else {
-                            "Start Recording"
-                        },
-                        if is_recording {
-                            ButtonVariant::Danger
-                        } else {
-                            ButtonVariant::Primary
-                        },
-                        is_transcribing,
-                        t,
-                        cx.listener(|this, _, _, cx| this.toggle_mic_test(cx)),
-                    )),
-                )
+                .child(div().flex().items_center().gap(px(10.0)).child(btn(
+                    "mic-test-btn",
+                    if is_recording {
+                        "Stop & Transcribe"
+                    } else if is_transcribing {
+                        "Transcribing..."
+                    } else {
+                        "Start Recording"
+                    },
+                    if is_recording {
+                        ButtonVariant::Danger
+                    } else {
+                        ButtonVariant::Primary
+                    },
+                    is_transcribing,
+                    t,
+                    cx.listener(|this, _, _, cx| this.toggle_mic_test(cx)),
+                )))
                 .child(mic_body),
         );
 
@@ -2407,23 +2413,21 @@ impl SettingsApp {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(
-                    div().flex().child(btn(
-                        "copy-toml",
-                        "Copy TOML",
-                        ButtonVariant::Secondary,
-                        false,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(toml_copy.clone()));
-                            this.toast = Some((
-                                ToastKind::Info,
-                                "Copied config.toml to clipboard.".to_string(),
-                            ));
-                            cx.notify();
-                        }),
-                    )),
-                )
+                .child(div().flex().child(btn(
+                    "copy-toml",
+                    "Copy TOML",
+                    ButtonVariant::Secondary,
+                    false,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(toml_copy.clone()));
+                        this.toast = Some((
+                            ToastKind::Info,
+                            "Copied config.toml to clipboard.".to_string(),
+                        ));
+                        cx.notify();
+                    }),
+                )))
                 .child(
                     div()
                         .id("toml-scroll")
@@ -2491,7 +2495,10 @@ impl SettingsApp {
                 rows = rows.child(self.render_diag_row(
                     "Audio Input",
                     true,
-                    format!("{} ({} Hz, {} ch)", info.name, info.sample_rate, info.channels),
+                    format!(
+                        "{} ({} Hz, {} ch)",
+                        info.name, info.sample_rate, info.channels
+                    ),
                 ));
             }
             Err(e) => {
@@ -2511,21 +2518,18 @@ impl SettingsApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    div().flex().child(btn(
-                        "diag-rerun",
-                        "Run Diagnostics",
-                        ButtonVariant::Primary,
-                        false,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            this.refresh_diagnostics_sync();
-                            this.toast =
-                                Some((ToastKind::Info, "Diagnostics refreshed.".to_string()));
-                            cx.notify();
-                        }),
-                    )),
-                )
+                .child(div().flex().child(btn(
+                    "diag-rerun",
+                    "Run Diagnostics",
+                    ButtonVariant::Primary,
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.refresh_diagnostics_sync();
+                        this.toast = Some((ToastKind::Info, "Diagnostics refreshed.".to_string()));
+                        cx.notify();
+                    }),
+                )))
                 .child(rows),
         )
         .into_any_element()
@@ -2676,8 +2680,10 @@ impl Focusable for SettingsApp {
 impl Render for SettingsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme();
-        let client_decorations =
-            matches!(window.window_decorations(), gpui::Decorations::Client { .. });
+        let client_decorations = matches!(
+            window.window_decorations(),
+            gpui::Decorations::Client { .. }
+        );
 
         let page_body = match self.active_tab {
             Tab::Overview => self.render_overview(cx),
@@ -2957,7 +2963,12 @@ mod tests {
             key: "f9".to_string(),
             key_char: None,
         };
-        assert_eq!(gpui_keystroke_to_trigger(&ks_f9).unwrap().to_config_string(), "F9");
+        assert_eq!(
+            gpui_keystroke_to_trigger(&ks_f9)
+                .unwrap()
+                .to_config_string(),
+            "F9"
+        );
 
         let ks_super_space = Keystroke {
             modifiers: Modifiers {
