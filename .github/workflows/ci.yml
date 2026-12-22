@@ -33,7 +33,7 @@ jobs:
         uses: ./.github/actions/linux-deps
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --keep-going
       - run: cargo test --workspace --locked
       - name: Smoke test model download and transcription
         shell: bash

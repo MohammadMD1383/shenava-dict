@@ -262,7 +262,7 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
         .map_err(|e| DictateError::Audio(format!("failed to get default input config: {e}")))?;
 
     let sample_format = default_cfg.sample_format();
-    let mut stream_cfg: StreamConfig = default_cfg.clone().into();
+    let mut stream_cfg: StreamConfig = default_cfg.into();
 
     // Prefer 16 kHz mono if supported in device's supported ranges to avoid resampling
     if let Ok(ranges) = device.supported_input_configs() {
