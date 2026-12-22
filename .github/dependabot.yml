@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      # tinyasr gets its own pull request so engine changes can be judged on their own.
+      cargo:
+        patterns: ["*"]
+        exclude-patterns: ["tinyasr"]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

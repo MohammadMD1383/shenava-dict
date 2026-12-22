@@ -3,7 +3,7 @@
 [![CI](https://github.com/MohammadMD1383/shenava-dict/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammadMD1383/shenava-dict/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/MohammadMD1383/shenava-dict)](https://github.com/MohammadMD1383/shenava-dict/releases/latest)
 
-Lightweight, fully offline, press-and-hold speech-to-text service for Linux, with experimental Windows and macOS support, powered by [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) and [Shenava Rizeh v1.5](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5) (60M int4 fine-tuned Persian + English).
+Lightweight, fully offline, press-and-hold speech-to-text service for Linux, with experimental Windows and macOS support, powered by [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) and [Shenava Rizeh v1.6](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6) (60M int4 fine-tuned Persian + English).
 
 ## Features
 
@@ -114,7 +114,7 @@ release_tail_ms = 280
 max_duration_secs = 0 # 0 = unlimited
 
 [asr]
-model = "shenava-rizeh-v1.5"
+model = "shenava-rizeh"
 languages = ["fa", "en"]
 mode = "streaming" # or "full"
 stream_interval_ms = 160
@@ -130,6 +130,11 @@ shenava-dict test-file sample.wav
 shenava-dict test-mic --seconds 5
 shenava-dict test-inject "سلام دنیا" --delay-ms 2000
 ```
+
+## Staying up to date
+
+- **Model:** the default `shenava-rizeh` follows the Rizeh release bundled with the app. A weekly workflow opens a pull request when a newer one is published. After updating the app, the daemon downloads the new model and keeps using the old one if it can't.
+- **Engine and libraries:** Dependabot opens weekly pull requests for `tinyasr`, the other crates, the Rust toolchain and GitHub Actions.
 
 ## Releasing
 

@@ -54,7 +54,7 @@ pub enum AsrMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AsrConfig {
-    /// Model preset name (e.g. "shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
+    /// Model preset name (e.g. "shenava-rizeh") or path to a .tzf / .tzf.gz file
     pub model: String,
     /// Allowed languages, e.g. ["fa", "en"] or ["fa"]
     pub languages: Vec<String>,
@@ -75,7 +75,7 @@ pub struct AsrConfig {
 impl Default for AsrConfig {
     fn default() -> Self {
         Self {
-            model: "shenava-rizeh-v1.5".to_string(),
+            model: "shenava-rizeh".to_string(),
             languages: vec!["fa".to_string(), "en".to_string()],
             mode: AsrMode::Streaming,
             stream_interval_ms: 160,
@@ -282,7 +282,7 @@ impl Config {
              # Safety cap on a single recording in seconds (0 = unlimited)\n\
              max_duration_secs = {}\n\n\
              [asr]\n\
-             # Model preset (\"shenava-rizeh-v1.5\") or path to a .tzf / .tzf.gz file\n\
+             # Model preset (\"shenava-rizeh\") or path to a .tzf / .tzf.gz file\n\
              model = {}\n\
              # Allowed languages in priority order\n\
              languages = [{}]\n\
@@ -380,8 +380,8 @@ release_tail_ms = 280
 max_duration_secs = 0
 
 [asr]
-# Model preset ("shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
-model = "shenava-rizeh-v1.5"
+# Model preset ("shenava-rizeh") or path to a .tzf / .tzf.gz file
+model = "shenava-rizeh"
 # Allowed languages in priority order
 languages = ["fa", "en"]
 # "streaming" (live typing + autocorrect while holding) or "full" (transcribe on release)
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(cfg.hotkey.key, "RightAlt");
         assert_eq!(cfg.hotkey.release_tail_ms, 280);
         assert_eq!(cfg.hotkey.max_duration_secs, 0);
-        assert_eq!(cfg.asr.model, "shenava-rizeh-v1.5");
+        assert_eq!(cfg.asr.model, "shenava-rizeh");
         assert_eq!(cfg.asr.languages, vec!["fa", "en"]);
         assert_eq!(cfg, Config::default());
     }

@@ -5,7 +5,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use dictate_audio::{CpalAudioCapture, list_input_devices};
-use dictate_core::model_manager::{PRESETS, download_preset, resolve_model_paths};
+use dictate_core::model_manager::{
+    PRESETS, download_preset, find_preset, is_current_installed, resolve_model_paths,
+};
 use dictate_core::{
     AsrEngine, AsrMode, AudioCapture, AudioDeviceInfo, Config, KeyName, KeyTrigger, TinyAsrEngine,
 };
@@ -1588,8 +1590,9 @@ impl SettingsApp {
 
         let mut preset_list = div().flex().flex_col().gap(px(8.0));
         for (idx, preset) in PRESETS.iter().enumerate() {
-            let is_selected = self.draft.asr.model.eq_ignore_ascii_case(preset.name);
-            let installed = resolve_model_paths(preset.name).is_ok();
+            let is_selected =
+                find_preset(&self.draft.asr.model).is_some_and(|p| p.name == preset.name);
+            let installed = is_current_installed(preset);
             let pname = preset.name.to_string();
             let pname_dl = pname.clone();
             let downloading = matches!(self.model_download, DownloadState::Downloading { .. });

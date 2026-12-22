@@ -3,6 +3,7 @@ pub mod config;
 pub mod controller;
 pub mod error;
 pub mod model_manager;
+mod shenava_release;
 pub mod traits;
 
 pub use asr::TinyAsrEngine;

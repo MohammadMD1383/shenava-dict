@@ -6,6 +6,7 @@ use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 
 use crate::error::{DictateError, Result};
+use crate::shenava_release as release;
 
 #[derive(Debug, Clone)]
 pub struct ModelFileSpec {
@@ -31,22 +32,86 @@ pub struct ModelPaths {
 
 const SILERO_VAD_SPEC: ModelFileSpec = ModelFileSpec {
     filename: "silero_vad.onnx",
-    url: "https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5/resolve/main/silero_vad.onnx",
+    url: "https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5/resolve/1ffa079afe0f093ce9074f1a5cebf8b7101d9813/silero_vad.onnx",
     sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
     size_bytes: 2_204_103,
 };
 
+/// The preset that follows the newest Shenava Rizeh release.
+pub const DEFAULT_PRESET: &str = "shenava-rizeh";
+
 pub const PRESETS: &[ModelPreset] = &[ModelPreset {
-    name: "shenava-rizeh-v1.5",
-    description: "Shenava Rizeh v1.5 (60M int4, fine-tuned Persian + English, 34 MB)",
+    name: DEFAULT_PRESET,
+    description: "Shenava Rizeh, latest release (60M int4, fine-tuned Persian + English, 34 MB)",
     asr: ModelFileSpec {
-        filename: "shenava-rizeh-v1.5.tzf",
-        url: "https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5/resolve/main/shenava-rizeh-v1.5.tzf",
-        sha256: "e04254685527e8d8a708d0cfd2e0dc18d1a589a002e9beb898057c6904dfd78a",
-        size_bytes: 34_619_127,
+        filename: release::FILE,
+        url: release::URL,
+        sha256: release::SHA256,
+        size_bytes: release::SIZE_BYTES,
     },
     vad: SILERO_VAD_SPEC,
 }];
+
+/// Parses "1.6" or "v1.6" into (1, 6).
+fn parse_version(s: &str) -> Option<(u32, u32)> {
+    let (major, minor) = s.strip_prefix('v').unwrap_or(s).split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// The newest previously downloaded Shenava Rizeh model, used until the current one is fetched.
+fn older_install(dirs: &[PathBuf]) -> Option<ModelPaths> {
+    dirs.iter()
+        .filter_map(|dir| {
+            let vad = dir.join(SILERO_VAD_SPEC.filename);
+            if !vad.exists() {
+                return None;
+            }
+            let entries = fs::read_dir(dir).ok()?;
+            entries
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let version = name.strip_prefix("shenava-rizeh-")?.strip_suffix(".tzf")?;
+                    let paths = ModelPaths {
+                        asr: e.path(),
+                        vad: vad.clone(),
+                    };
+                    Some((parse_version(version)?, paths))
+                })
+                .max_by_key(|(v, _)| *v)
+        })
+        .max_by_key(|(v, _)| *v)
+        .map(|(_, paths)| paths)
+}
+
+/// True when the files of this exact release are on disk (not just an older one).
+pub fn is_current_installed(preset: &ModelPreset) -> bool {
+    resolve_model_paths(preset.name)
+        .is_ok_and(|p| p.asr.file_name().is_some_and(|f| f == preset.asr.filename))
+}
+
+/// Like [`resolve_model_paths`], but after an app update also fetches the new model
+/// release. Stays on the older model if that download fails (for example, offline).
+pub fn resolve_or_upgrade(spec: &str) -> Result<ModelPaths> {
+    let current = resolve_model_paths(spec)?;
+    let Some(preset) = find_preset(spec) else {
+        return Ok(current);
+    };
+    if is_current_installed(preset) {
+        return Ok(current);
+    }
+    tracing::info!("downloading Shenava Rizeh v{}", release::VERSION);
+    match download_preset(preset.name, |_, _, _| {}) {
+        Ok(paths) => Ok(paths),
+        Err(e) => {
+            tracing::warn!(
+                "model update failed, keeping {}: {e}",
+                current.asr.display()
+            );
+            Ok(current)
+        }
+    }
+}
 
 pub fn models_dir() -> Result<PathBuf> {
     if let Some(dirs) = ProjectDirs::from("io.github", "shenava-dict", "shenava-dict") {
@@ -76,9 +141,14 @@ pub fn data_dir() -> Result<PathBuf> {
 }
 
 pub fn find_preset(name: &str) -> Option<&'static ModelPreset> {
-    PRESETS
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    let name = name.trim();
+    // Older configs name a specific release ("shenava-rizeh-v1.5"); those follow the latest too.
+    let versioned = name
+        .to_ascii_lowercase()
+        .strip_prefix("shenava-rizeh-")
+        .is_some_and(|v| parse_version(v).is_some());
+    let name = if versioned { DEFAULT_PRESET } else { name };
+    PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
 pub const SYSTEM_MODELS_DIRS: &[&str] = &[
@@ -100,6 +170,9 @@ pub fn resolve_model_paths(spec: &str) -> Result<ModelPaths> {
             if asr.exists() && vad.exists() {
                 return Ok(ModelPaths { asr, vad });
             }
+        }
+        if let Some(paths) = older_install(&search_dirs) {
+            return Ok(paths);
         }
         return Err(DictateError::Model(format!(
             "model '{}' not found in {} or system dirs — run `shenava-dict setup` or `shenava-dict model download {}`",
@@ -283,5 +356,29 @@ mod tests {
         let _ = fs::remove_file(&dest);
         assert!(matches!(res, Err(DictateError::Http(_))));
         assert_eq!(kept, b"abd");
+    }
+
+    #[test]
+    fn versioned_names_follow_the_latest_preset() {
+        for name in ["shenava-rizeh", "shenava-rizeh-v1.5", "Shenava-Rizeh-V1.6"] {
+            assert_eq!(find_preset(name).unwrap().name, DEFAULT_PRESET, "{name}");
+        }
+        assert!(find_preset("shenava-rizeh-custom").is_none());
+    }
+
+    #[test]
+    fn newest_older_install_wins() {
+        let dir = std::env::temp_dir().join(format!("shenava_older_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "shenava-rizeh-v1.5.tzf",
+            "shenava-rizeh-v1.10.tzf",
+            "silero_vad.onnx",
+        ] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        let found = older_install(std::slice::from_ref(&dir)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(found.asr.file_name().unwrap(), "shenava-rizeh-v1.10.tzf");
     }
 }

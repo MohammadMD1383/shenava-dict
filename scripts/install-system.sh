@@ -49,7 +49,7 @@ if [[ ! -f /etc/shenava-dict/config.toml ]]; then
 fi
 
 install -d -m 0755 /usr/local/share/shenava-dict/models
-/usr/local/bin/shenava-dict model download shenava-rizeh-v1.5 --dir /usr/local/share/shenava-dict/models
+/usr/local/bin/shenava-dict model download shenava-rizeh --dir /usr/local/share/shenava-dict/models
 chmod 0644 /usr/local/share/shenava-dict/models/*
 
 cat <<'EOF' > /etc/udev/rules.d/99-shenava-dict-uinput.rules

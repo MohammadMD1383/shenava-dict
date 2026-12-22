@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,7 @@ use dictate_audio::CpalAudioCapture;
 use dictate_audio::resample::read_wav_16k_mono;
 use dictate_core::model_manager::{
     PRESETS, download_preset, download_preset_to, models_dir, resolve_model_paths,
+    resolve_or_upgrade,
 };
 use dictate_core::{AsrEngine, AudioCapture, Config, DictationController, TinyAsrEngine};
 use tracing_subscriber::EnvFilter;
@@ -38,7 +39,7 @@ enum Commands {
     Daemon,
     /// Initialize config, download model, register desktop entry, and optionally install systemd service
     Setup {
-        #[arg(long, default_value = "shenava-rizeh-v1.5")]
+        #[arg(long, default_value = "shenava-rizeh")]
         model: String,
         #[arg(long)]
         install_service: bool,
@@ -82,7 +83,7 @@ enum Commands {
 enum ModelAction {
     List,
     Download {
-        #[arg(default_value = "shenava-rizeh-v1.5")]
+        #[arg(default_value = "shenava-rizeh")]
         preset: String,
         /// Target directory for downloaded models (defaults to user data dir)
         #[arg(long)]
@@ -128,9 +129,9 @@ fn main() -> Result<()> {
     }
 }
 
-fn cmd_daemon(cfg_path: &PathBuf) -> Result<()> {
+fn cmd_daemon(cfg_path: &Path) -> Result<()> {
     let config = Config::load_or_create(cfg_path)?;
-    let paths = resolve_model_paths(&config.asr.model)?;
+    let paths = resolve_or_upgrade(&config.asr.model)?;
 
     let asr = Arc::new(TinyAsrEngine::new(
         paths.asr,
@@ -182,7 +183,7 @@ fn cmd_daemon(cfg_path: &PathBuf) -> Result<()> {
     res.map_err(Into::into)
 }
 
-fn cmd_setup(cfg_path: &PathBuf, model: &str, install_service: bool) -> Result<()> {
+fn cmd_setup(cfg_path: &Path, model: &str, install_service: bool) -> Result<()> {
     let _ = Config::load_or_create(cfg_path)?;
     println!("Config: {}", cfg_path.display());
 
@@ -324,7 +325,7 @@ fn install_systemd_user_service() -> Result<()> {
     Ok(())
 }
 
-fn cmd_doctor(cfg_path: &PathBuf) -> Result<()> {
+fn cmd_doctor(cfg_path: &Path) -> Result<()> {
     println!("=== shenava-dict doctor ===");
     println!(
         "Config: {} ({})",
@@ -401,7 +402,7 @@ fn cmd_model(action: ModelAction) -> Result<()> {
     Ok(())
 }
 
-fn cmd_config(cfg_path: &PathBuf, action: ConfigAction) -> Result<()> {
+fn cmd_config(cfg_path: &Path, action: ConfigAction) -> Result<()> {
     match action {
         ConfigAction::Path => println!("{}", cfg_path.display()),
         ConfigAction::Init => {
@@ -440,7 +441,7 @@ fn cmd_gui(explicit_cfg: Option<&PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_test_file(cfg_path: &PathBuf, wav_path: &PathBuf, langs: Vec<String>) -> Result<()> {
+fn cmd_test_file(cfg_path: &Path, wav_path: &Path, langs: Vec<String>) -> Result<()> {
     let config = Config::load_or_create(cfg_path)?;
     let paths = resolve_model_paths(&config.asr.model)?;
     let engine = TinyAsrEngine::new(paths.asr, paths.vad, config.asr.threads, config.asr.mode);
@@ -475,7 +476,7 @@ fn cmd_test_file(cfg_path: &PathBuf, wav_path: &PathBuf, langs: Vec<String>) -> 
     Ok(())
 }
 
-fn cmd_test_mic(cfg_path: &PathBuf, seconds: u64, langs: Vec<String>) -> Result<()> {
+fn cmd_test_mic(cfg_path: &Path, seconds: u64, langs: Vec<String>) -> Result<()> {
     let config = Config::load_or_create(cfg_path)?;
     let paths = resolve_model_paths(&config.asr.model)?;
     let engine = TinyAsrEngine::new(paths.asr, paths.vad, config.asr.threads, config.asr.mode);
@@ -506,7 +507,7 @@ fn cmd_test_mic(cfg_path: &PathBuf, seconds: u64, langs: Vec<String>) -> Result<
     Ok(())
 }
 
-fn cmd_test_inject(cfg_path: &PathBuf, text: &str, delay_ms: u64) -> Result<()> {
+fn cmd_test_inject(cfg_path: &Path, text: &str, delay_ms: u64) -> Result<()> {
     let config = Config::load_or_create(cfg_path)?;
     let mut injector = dictate_platform::create_text_injector(&config)?;
     println!(
