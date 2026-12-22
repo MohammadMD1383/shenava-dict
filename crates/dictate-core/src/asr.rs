@@ -289,10 +289,16 @@ fn map_events(events: Vec<tinyasr::Event>) -> Vec<StreamUpdate> {
                 combined.extend(tail);
                 out.push(StreamUpdate::Partial(format_words(&combined)));
             }
-            tinyasr::Event::Commit(words) | tinyasr::Event::Replace(words) => {
+            tinyasr::Event::Commit(words) => {
                 let text = format_words(&words);
                 if !text.is_empty() {
                     out.push(StreamUpdate::Commit(text));
+                }
+            }
+            tinyasr::Event::Replace(words) => {
+                let text = format_words(&words);
+                if !text.is_empty() {
+                    out.push(StreamUpdate::Replace(text));
                 }
             }
             tinyasr::Event::Language(lang) => {

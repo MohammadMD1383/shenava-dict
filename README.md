@@ -68,6 +68,7 @@ Config lives at `~/.config/shenava-dict/config.toml` (auto-created on first run)
 backend = "auto"
 key = "RightAlt" # requires `scripts/install-udev.sh` on Wayland; or use "F9" / "Super+Space"
 min_hold_ms = 200
+release_tail_ms = 280
 max_duration_secs = 0 # 0 = unlimited
 
 [asr]

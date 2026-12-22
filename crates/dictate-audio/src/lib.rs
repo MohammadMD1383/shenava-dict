@@ -8,7 +8,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use dictate_core::{AudioCapture, AudioDeviceInfo, DictateError, Result};
 
-use crate::resample::{TARGET_SAMPLE_RATE, downmix_to_mono, resample_linear};
+use crate::resample::{
+    AudioConditioner, StreamingResampler, TARGET_SAMPLE_RATE, downmix_to_mono,
+};
 
 enum Cmd {
     Start(Sender<Result<()>>),
@@ -103,8 +105,9 @@ impl AudioCapture for CpalAudioCapture {
 struct ActiveStream {
     _stream: Stream,
     buffer: Arc<Mutex<Vec<f32>>>,
-    sample_rate: u32,
     channels: usize,
+    resampler: StreamingResampler,
+    conditioner: AudioConditioner,
 }
 
 /// Enumerate available audio input devices, deduplicated by name while preserving order.
@@ -190,7 +193,7 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
                 }
             }
             Cmd::Drain(reply) => {
-                if let Some(stream) = active.as_ref() {
+                if let Some(stream) = active.as_mut() {
                     let raw = match stream.buffer.lock() {
                         Ok(mut g) => std::mem::take(&mut *g),
                         Err(p) => std::mem::take(&mut *p.into_inner()),
@@ -199,8 +202,8 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
                         let _ = reply.send(Ok(Vec::new()));
                     } else {
                         let mono = downmix_to_mono(&raw, stream.channels);
-                        let resampled =
-                            resample_linear(&mono, stream.sample_rate, TARGET_SAMPLE_RATE);
+                        let mut resampled = stream.resampler.process(&mono);
+                        stream.conditioner.process(&mut resampled);
                         let _ = reply.send(Ok(resampled));
                     }
                 } else {
@@ -208,8 +211,7 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
                 }
             }
             Cmd::Stop(reply) => {
-                if let Some(stream) = active.take() {
-                    let sr = stream.sample_rate;
+                if let Some(mut stream) = active.take() {
                     let ch = stream.channels;
                     let buf = stream.buffer;
                     drop(stream._stream); // close mic stream immediately
@@ -217,8 +219,14 @@ fn audio_worker(device_filter: String, rx: mpsc::Receiver<Cmd>, init_tx: Sender<
                         Ok(mut g) => std::mem::take(&mut *g),
                         Err(p) => std::mem::take(&mut *p.into_inner()),
                     };
-                    let mono = downmix_to_mono(&raw, ch);
-                    let resampled = resample_linear(&mono, sr, TARGET_SAMPLE_RATE);
+                    let mut resampled = if raw.is_empty() {
+                        Vec::new()
+                    } else {
+                        let mono = downmix_to_mono(&raw, ch);
+                        stream.resampler.process(&mono)
+                    };
+                    resampled.extend(stream.resampler.finish());
+                    stream.conditioner.process(&mut resampled);
                     let _ = reply.send(Ok(resampled));
                 } else {
                     let _ = reply.send(Ok(Vec::new()));
@@ -332,7 +340,8 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
     Ok(ActiveStream {
         _stream: stream,
         buffer,
-        sample_rate,
         channels,
+        resampler: StreamingResampler::new(sample_rate, TARGET_SAMPLE_RATE),
+        conditioner: AudioConditioner::new(),
     })
 }

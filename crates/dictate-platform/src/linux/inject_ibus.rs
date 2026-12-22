@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use dictate_core::{DictateError, Result, TextInjector};
@@ -18,6 +18,13 @@ const IBUS_BUS_NAME: &str = "org.freedesktop.IBus.Shenava";
 const IBUS_ENGINE_NAME: &str = "shenava";
 const IBUS_ENGINE_PATH: &str = "/org/freedesktop/IBus/engine/shenava/1";
 const IBUS_FACTORY_PATH: &str = "/org/freedesktop/IBus/Factory";
+const IBUS_CAP_PREEDIT_TEXT: u32 = 1 << 0;
+const PREEDIT_CLEAR_SETTLE: Duration = Duration::from_millis(15);
+const END_SESSION_COMMIT_SETTLE: Duration = Duration::from_millis(60);
+const END_SESSION_IDLE_SETTLE: Duration = Duration::from_millis(10);
+const FOCUS_RECOVERY_WAIT: Duration = Duration::from_millis(50);
+const MAX_COMMIT_CHUNK_BYTES: usize = 1024;
+const COMMIT_CHUNK_GAP: Duration = Duration::from_millis(10);
 
 #[cfg(test)]
 #[derive(Serialize, Type)]
@@ -133,6 +140,8 @@ impl ShenavaFactory {
 struct ShenavaEngine {
     focused: Arc<AtomicBool>,
     focus_notify: Arc<Notify>,
+    preedit_active: Arc<AtomicBool>,
+    client_caps: Arc<AtomicU32>,
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine")]
@@ -150,6 +159,7 @@ impl ShenavaEngine {
     async fn disable(&self) {
         tracing::debug!("IBus Disable");
         self.focused.store(false, Ordering::SeqCst);
+        self.preedit_active.store(false, Ordering::SeqCst);
     }
 
     async fn focus_in(&self) {
@@ -160,6 +170,11 @@ impl ShenavaEngine {
 
     async fn focus_in_id(&self, object_path: &str, client: &str) {
         tracing::debug!(object_path = %object_path, client = %client, "IBus FocusInId");
+        if client.eq_ignore_ascii_case("fake") {
+            self.focused.store(false, Ordering::SeqCst);
+            self.preedit_active.store(false, Ordering::SeqCst);
+            return;
+        }
         self.focused.store(true, Ordering::SeqCst);
         self.focus_notify.notify_one();
     }
@@ -167,15 +182,23 @@ impl ShenavaEngine {
     async fn focus_out(&self) {
         tracing::debug!("IBus FocusOut");
         self.focused.store(false, Ordering::SeqCst);
+        self.preedit_active.store(false, Ordering::SeqCst);
     }
 
     async fn focus_out_id(&self, object_path: &str) {
         tracing::debug!(object_path = %object_path, "IBus FocusOutId");
         self.focused.store(false, Ordering::SeqCst);
+        self.preedit_active.store(false, Ordering::SeqCst);
     }
 
-    async fn reset(&self) {}
-    async fn set_capabilities(&self, _caps: u32) {}
+    async fn reset(&self) {
+        tracing::debug!("IBus Reset");
+        self.preedit_active.store(false, Ordering::SeqCst);
+    }
+    async fn set_capabilities(&self, caps: u32) {
+        tracing::debug!(caps, "IBus SetCapabilities");
+        self.client_caps.store(caps, Ordering::SeqCst);
+    }
     async fn set_cursor_location(&self, _x: i32, _y: i32, _w: i32, _h: i32) {}
     async fn set_surrounding_text(&self, _text: OwnedVariant, _cursor_pos: u32, _anchor_pos: u32) {}
     async fn property_activate(&self, _name: &str, _state: u32) {}
@@ -338,6 +361,10 @@ pub struct IBusInjector {
     conn: Connection,
     focused: Arc<AtomicBool>,
     focus_notify: Arc<Notify>,
+    preedit_active: Arc<AtomicBool>,
+    client_caps: Arc<AtomicU32>,
+    last_preedit: String,
+    committed_in_session: bool,
     prev_engine: Option<String>,
     in_session: bool,
     using_ibus_for_session: bool,
@@ -359,6 +386,8 @@ impl IBusInjector {
 
         let focused = Arc::new(AtomicBool::new(false));
         let focus_notify = Arc::new(Notify::new());
+        let preedit_active = Arc::new(AtomicBool::new(false));
+        let client_caps = Arc::new(AtomicU32::new(IBUS_CAP_PREEDIT_TEXT));
         let conn = rt.block_on(async {
             let conn = zbus::connection::Builder::address(addr.as_str())
                 .name(IBUS_BUS_NAME)
@@ -368,6 +397,8 @@ impl IBusInjector {
                     ShenavaEngine {
                         focused: Arc::clone(&focused),
                         focus_notify: Arc::clone(&focus_notify),
+                        preedit_active: Arc::clone(&preedit_active),
+                        client_caps: Arc::clone(&client_caps),
                     },
                 )
                 .build()
@@ -431,6 +462,10 @@ impl IBusInjector {
             conn,
             focused,
             focus_notify,
+            preedit_active,
+            client_caps,
+            last_preedit: String::new(),
+            committed_in_session: false,
             prev_engine: None,
             in_session: false,
             using_ibus_for_session: false,
@@ -438,7 +473,31 @@ impl IBusInjector {
         })
     }
 
-    fn emit_preedit(&self, text: &str) -> Result<()> {
+    fn wait_for_focus(&self, timeout: Duration) -> bool {
+        self.rt.block_on(async {
+            let deadline = tokio::time::Instant::now() + timeout;
+            loop {
+                if self.focused.load(Ordering::SeqCst) {
+                    return true;
+                }
+                if tokio::time::timeout_at(deadline, self.focus_notify.notified())
+                    .await
+                    .is_err()
+                {
+                    return self.focused.load(Ordering::SeqCst);
+                }
+            }
+        })
+    }
+
+    fn emit_preedit(&mut self, text: &str) -> Result<bool> {
+        let was_active = self.preedit_active.load(Ordering::SeqCst);
+        if text.is_empty() && !was_active && self.last_preedit.is_empty() {
+            return Ok(false);
+        }
+        if !text.is_empty() && was_active && self.last_preedit == text {
+            return Ok(false);
+        }
         let char_len = text.chars().count() as u32;
         let visible = !text.is_empty();
         let val = make_ibus_text_owned(text, visible);
@@ -458,22 +517,33 @@ impl IBusInjector {
             )
             .await
             .map_err(|e| DictateError::Injector(format!("IBus UpdatePreeditText error: {e}")))
-        })
+        })?;
+        self.last_preedit.clear();
+        self.last_preedit.push_str(text);
+        self.preedit_active.store(visible, Ordering::SeqCst);
+        Ok(true)
     }
 
     fn emit_commit(&self, text: &str) -> Result<()> {
-        let val = make_ibus_text_owned(text, false);
-        self.rt.block_on(async {
-            let iface_ref = self
-                .conn
-                .object_server()
-                .interface::<_, ShenavaEngine>(IBUS_ENGINE_PATH)
-                .await
-                .map_err(|e| DictateError::Injector(format!("IBus engine iface error: {e}")))?;
-            ShenavaEngine::commit_text(iface_ref.signal_emitter(), val)
-                .await
-                .map_err(|e| DictateError::Injector(format!("IBus CommitText error: {e}")))
-        })
+        let chunks = split_commit_chunks(text, MAX_COMMIT_CHUNK_BYTES);
+        for (idx, chunk) in chunks.iter().enumerate() {
+            if idx > 0 {
+                std::thread::sleep(COMMIT_CHUNK_GAP);
+            }
+            let val = make_ibus_text_owned(chunk, false);
+            self.rt.block_on(async {
+                let iface_ref = self
+                    .conn
+                    .object_server()
+                    .interface::<_, ShenavaEngine>(IBUS_ENGINE_PATH)
+                    .await
+                    .map_err(|e| DictateError::Injector(format!("IBus engine iface error: {e}")))?;
+                ShenavaEngine::commit_text(iface_ref.signal_emitter(), val)
+                    .await
+                    .map_err(|e| DictateError::Injector(format!("IBus CommitText error: {e}")))
+            })?;
+        }
+        Ok(())
     }
 
     fn restore_prev_engine(&mut self) {
@@ -515,6 +585,11 @@ impl TextInjector for IBusInjector {
         }
         self.in_session = true;
         self.using_ibus_for_session = false;
+        self.committed_in_session = false;
+        self.last_preedit.clear();
+        self.preedit_active.store(false, Ordering::SeqCst);
+        self.client_caps
+            .store(IBUS_CAP_PREEDIT_TEXT, Ordering::SeqCst);
 
         let prev = self.rt.block_on(get_global_engine_name(&self.conn));
         tracing::debug!(prev = ?prev, "captured previous IBus GlobalEngine");
@@ -535,21 +610,7 @@ impl TextInjector for IBusInjector {
             return Err(e);
         }
 
-        let got_focus = self.rt.block_on(async {
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
-            loop {
-                if self.focused.load(Ordering::SeqCst) {
-                    return true;
-                }
-                if tokio::time::timeout_at(deadline, self.focus_notify.notified())
-                    .await
-                    .is_err()
-                {
-                    return self.focused.load(Ordering::SeqCst);
-                }
-            }
-        });
-        if got_focus {
+        if self.wait_for_focus(Duration::from_millis(150)) {
             self.using_ibus_for_session = true;
             return Ok(());
         }
@@ -575,6 +636,12 @@ impl TextInjector for IBusInjector {
 
     fn update_preedit(&mut self, text: &str) -> Result<bool> {
         if self.using_ibus_for_session {
+            if !text.is_empty()
+                && ((self.client_caps.load(Ordering::SeqCst) & IBUS_CAP_PREEDIT_TEXT) == 0
+                    || !self.focused.load(Ordering::SeqCst))
+            {
+                return Ok(true);
+            }
             self.emit_preedit(text)?;
             Ok(true)
         } else if let Some(fb) = self.fallback.as_mut() {
@@ -601,8 +668,27 @@ impl TextInjector for IBusInjector {
             return res;
         }
         if self.using_ibus_for_session {
-            let _ = self.emit_preedit("");
-            self.emit_commit(text)
+            if !self.focused.load(Ordering::SeqCst) && !self.wait_for_focus(FOCUS_RECOVERY_WAIT) {
+                if let Some(fb) = self.fallback.as_mut() {
+                    tracing::warn!(
+                        backend = fb.backend_name(),
+                        "IBus lost focus before commit; using fallback injector to avoid dropping text"
+                    );
+                    self.last_preedit.clear();
+                    self.preedit_active.store(false, Ordering::SeqCst);
+                    return fb.inject_text(text);
+                }
+                tracing::warn!("IBus focus is inactive during commit and no fallback is available");
+            }
+
+            // Clear active preedit and give the compositor/browser one brief frame to finish
+            // compositionend before CommitText arrives, preventing duplicate text in textareas.
+            if self.emit_preedit("").unwrap_or(false) {
+                std::thread::sleep(PREEDIT_CLEAR_SETTLE);
+            }
+            self.emit_commit(text)?;
+            self.committed_in_session = true;
+            Ok(())
         } else if let Some(fb) = self.fallback.as_mut() {
             fb.inject_text(text)
         } else {
@@ -619,9 +705,17 @@ impl TextInjector for IBusInjector {
         self.in_session = false;
         if self.using_ibus_for_session {
             let _ = self.emit_preedit("");
-            std::thread::sleep(Duration::from_millis(25));
+            let settle = if self.committed_in_session {
+                END_SESSION_COMMIT_SETTLE
+            } else {
+                END_SESSION_IDLE_SETTLE
+            };
+            std::thread::sleep(settle);
             self.restore_prev_engine();
             self.using_ibus_for_session = false;
+            self.committed_in_session = false;
+            self.last_preedit.clear();
+            self.preedit_active.store(false, Ordering::SeqCst);
             Ok(())
         } else if let Some(fb) = self.fallback.as_mut() {
             fb.end_session()
@@ -629,6 +723,39 @@ impl TextInjector for IBusInjector {
             Ok(())
         }
     }
+}
+
+/// Splits long UTF-8 commit strings into chunks under `max_bytes` so Wayland `text-input-v3`
+/// (~4 KiB protocol string cap) and IBus clients never truncate or drop long dictations.
+fn split_commit_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
+    if text.is_empty() || max_bytes == 0 || text.len() <= max_bytes {
+        return vec![text];
+    }
+
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while rest.len() > max_bytes {
+        let mut limit = max_bytes;
+        while limit > 0 && !rest.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        if limit == 0 {
+            // Single character exceeds max_bytes; take one full char to guarantee progress.
+            limit = rest.chars().next().map_or(rest.len(), char::len_utf8);
+        }
+        let candidate = &rest[..limit];
+        let split_at = candidate
+            .rfind(char::is_whitespace)
+            .filter(|&pos| pos > 0)
+            .map(|pos| pos + candidate[pos..].chars().next().map_or(0, char::len_utf8))
+            .unwrap_or(limit);
+        chunks.push(&rest[..split_at]);
+        rest = &rest[split_at..];
+    }
+    if !rest.is_empty() {
+        chunks.push(rest);
+    }
+    chunks
 }
 
 #[cfg(test)]
@@ -657,5 +784,26 @@ mod tests {
             <IBusText<'_> as Type>::SIGNATURE.to_string(),
             "(sa{sv}sv)"
         );
+    }
+
+    #[test]
+    fn splits_long_persian_commits_safely_on_utf8_and_word_boundaries() {
+        let sentence = "سلام این یک متن نسبتاً طولانی به زبان فارسی با نیم\u{200c}فاصله است برای تست تقسیم\u{200c}بندی امن ";
+        let long = sentence.repeat(12);
+        let chunks = split_commit_chunks(&long, 200);
+        assert!(chunks.len() > 1);
+        for c in &chunks {
+            assert!(c.len() <= 200, "chunk len {} exceeded limit", c.len());
+            assert!(!c.is_empty());
+        }
+        assert_eq!(chunks.concat(), long);
+    }
+
+    #[test]
+    fn splits_unbroken_multibyte_word_without_panicking() {
+        let word = "آ".repeat(40); // 80 bytes
+        let chunks = split_commit_chunks(&word, 15);
+        assert_eq!(chunks.concat(), word);
+        assert!(chunks.iter().all(|c| c.len() <= 15 && !c.is_empty()));
     }
 }

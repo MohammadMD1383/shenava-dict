@@ -1385,6 +1385,24 @@ impl SettingsApp {
                 ))
                 .child(setting_row(
                     t,
+                    "Release Tail Buffer",
+                    "Keep recording briefly after key release to catch trailing words and audio latency",
+                    stepper(
+                        "hk-release-tail",
+                        self.draft.hotkey.release_tail_ms,
+                        0,
+                        1500,
+                        20,
+                        format!("{} ms", self.draft.hotkey.release_tail_ms),
+                        t,
+                        cx.listener(|this, v, _, cx| {
+                            this.draft.hotkey.release_tail_ms = *v;
+                            cx.notify();
+                        }),
+                    ),
+                ))
+                .child(setting_row(
+                    t,
                     "Max Recording Duration",
                     "Optional safety cap on a single press-and-hold utterance (0 = unlimited)",
                     div()
