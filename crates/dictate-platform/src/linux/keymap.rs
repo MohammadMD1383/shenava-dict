@@ -122,7 +122,10 @@ pub fn paste_shortcut_keys(shortcut: PasteShortcut) -> (&'static [KeyCode], KeyC
     match shortcut {
         PasteShortcut::ShiftInsert => (&[KeyCode::KEY_LEFTSHIFT], KeyCode::KEY_INSERT),
         PasteShortcut::CtrlV => (&[KeyCode::KEY_LEFTCTRL], KeyCode::KEY_V),
-        PasteShortcut::CtrlShiftV => (&[KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT], KeyCode::KEY_V),
+        PasteShortcut::CtrlShiftV => (
+            &[KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT],
+            KeyCode::KEY_V,
+        ),
     }
 }
 
@@ -242,5 +245,60 @@ mod tests {
             let ev = key_name_to_evdev(k);
             assert_eq!(evdev_to_key_name(ev), Some(k));
         }
+    }
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+
+    fn portal(spec: &str) -> String {
+        trigger_to_portal_string(&KeyTrigger::parse(spec).unwrap())
+    }
+
+    #[test]
+    fn portal_strings_use_portal_key_tokens() {
+        assert_eq!(portal("Ctrl+Alt+D"), "CTRL+ALT+d");
+        assert_eq!(portal("RightCtrl+RightShift+7"), "CTRL+SHIFT+7");
+        assert_eq!(portal("Super+Space"), "LOGO+space");
+        assert_eq!(portal("RightAlt"), "ALT_R");
+        assert_eq!(portal("Ctrl+Enter"), "CTRL+Return");
+        assert_eq!(portal("CapsLock"), "Caps_Lock");
+        assert_eq!(portal("F12"), "F12");
+    }
+
+    #[test]
+    fn paste_shortcuts_map_to_modifiers_and_key() {
+        let cases: [(PasteShortcut, &[KeyCode], KeyCode); 3] = [
+            (
+                PasteShortcut::ShiftInsert,
+                &[KeyCode::KEY_LEFTSHIFT],
+                KeyCode::KEY_INSERT,
+            ),
+            (
+                PasteShortcut::CtrlV,
+                &[KeyCode::KEY_LEFTCTRL],
+                KeyCode::KEY_V,
+            ),
+            (
+                PasteShortcut::CtrlShiftV,
+                &[KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT],
+                KeyCode::KEY_V,
+            ),
+        ];
+        for (shortcut, modifiers, key) in cases {
+            assert_eq!(paste_shortcut_keys(shortcut), (modifiers, key));
+        }
+    }
+
+    #[test]
+    fn unmapped_keys_are_reported_as_unknown() {
+        assert_eq!(
+            key_name_to_evdev(KeyName::Letter('é')),
+            KeyCode::KEY_UNKNOWN
+        );
+        assert_eq!(key_name_to_evdev(KeyName::Digit('x')), KeyCode::KEY_UNKNOWN);
+        assert_eq!(evdev_to_key_name(KeyCode::KEY_F13), None);
+        assert_eq!(evdev_to_key_name(KeyCode::KEY_UNKNOWN), None);
     }
 }

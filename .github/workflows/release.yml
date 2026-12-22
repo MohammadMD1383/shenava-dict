@@ -1,0 +1,136 @@
+# Builds installers for every platform. Pull requests build and smoke-test them;
+# pushing a v* tag also publishes a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: amd64 }
+          - { os: ubuntu-22.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }} # oldest supported glibc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+      - name: Install nfpm
+        env:
+          NFPM: "2.49.2"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$(mktemp -d)"
+          asset="nfpm_${NFPM}_Linux_$(uname -m | sed 's/aarch64/arm64/').tar.gz"
+          gh release download "v$NFPM" -R goreleaser/nfpm -p "$asset" -p checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          tar -xzf "$asset" nfpm
+          sudo install nfpm /usr/local/bin/nfpm
+      - run: ARCH=${{ matrix.arch }} VERSION=$(cargo pkgid -p dictate-cli | sed 's/.*[#@]//') packaging/linux/build.sh
+      - name: Smoke test packages
+        run: |
+          docker run --rm -v "$PWD/dist:/d:ro" ubuntu:24.04 sh -c 'apt-get update -qq && apt-get install -y -qq /d/*.deb >/dev/null && shenava-dict --version && shenava-dict-gui --version'
+          docker run --rm -v "$PWD/dist:/d:ro" fedora:latest sh -c 'dnf install -y -q /d/*.rpm >/dev/null && shenava-dict --version && shenava-dict-gui --version'
+          if [ "${{ matrix.arch }}" = amd64 ]; then
+            docker run --rm -v "$PWD/dist:/d:ro" archlinux:latest sh -c 'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /d/*.pkg.tar.zst >/dev/null && shenava-dict --version && shenava-dict-gui --version'
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static # no VC++ redistributable needed
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid -p dictate-cli) -replace '.*[#@]', ''
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path target\release\shenava-dict.exe, target\release\shenava-dict-gui.exe, LICENSE, README.md -DestinationPath "dist\shenava-dict-$version-windows-x86_64.zip"
+      - name: Smoke test installer
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist\*-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=$env:RUNNER_TEMP\app" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          & "$env:RUNNER_TEMP\app\shenava-dict.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }
+          - { os: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+      - run: ARCH=${{ matrix.arch }} VERSION=$(cargo pkgid -p dictate-cli | sed 's/.*[#@]//') packaging/macos/build.sh
+      - name: Smoke test disk image
+        run: |
+          hdiutil attach dist/*.dmg -mountpoint /tmp/dmg -nobrowse
+          "/tmp/dmg/Shenava Dictation.app/Contents/MacOS/shenava-dict" --version
+          hdiutil detach /tmp/dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$version\"" Cargo.toml || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml"; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "Windows and macOS support is new and experimental: it is built and tested in CI but has not been tried on real hardware. The macOS app is not notarized." \
+            --generate-notes

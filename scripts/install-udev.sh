@@ -6,7 +6,10 @@ if [[ "${EUID}" -ne 0 ]]; then
     exit 1
 fi
 
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-${USER:-root}}"
+if [[ -n "${PKEXEC_UID:-}" ]]; then
+    TARGET_USER="$(id -nu "$PKEXEC_UID")"
+fi
 
 cat <<'EOF' > /etc/udev/rules.d/99-shenava-dict-uinput.rules
 KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

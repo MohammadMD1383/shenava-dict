@@ -120,7 +120,12 @@ impl AsrEngine for TinyAsrEngine {
         Ok(models.langs().into_iter().map(str::to_string).collect())
     }
 
-    fn transcribe(&self, audio_16k: &[f32], languages: &[String], beam: usize) -> Result<Transcript> {
+    fn transcribe(
+        &self,
+        audio_16k: &[f32],
+        languages: &[String],
+        beam: usize,
+    ) -> Result<Transcript> {
         let audio_duration =
             Duration::from_secs_f64(audio_16k.len() as f64 / tinyasr::SAMPLE_RATE as f64);
         if audio_16k.is_empty() {
@@ -148,8 +153,10 @@ impl AsrEngine for TinyAsrEngine {
                 (format_words(&all_words), lang)
             }
             AsrMode::Streaming => {
-                let mut opts = tinyasr::Options::default();
-                opts.beam = beam.max(1);
+                let mut opts = tinyasr::Options {
+                    beam: beam.max(1),
+                    ..Default::default()
+                };
                 if let Some(first) = languages.first() {
                     opts.start_lang = first.clone();
                 }
@@ -186,8 +193,10 @@ impl AsrEngine for TinyAsrEngine {
             .name("shenava-asr-session".to_string())
             .spawn(move || {
                 let lang_refs: Vec<&str> = languages.iter().map(String::as_str).collect();
-                let mut opts = tinyasr::Options::default();
-                opts.beam = beam.max(1);
+                let mut opts = tinyasr::Options {
+                    beam: beam.max(1),
+                    ..Default::default()
+                };
                 if let Some(first) = languages.first() {
                     opts.start_lang = first.clone();
                 }

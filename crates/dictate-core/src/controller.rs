@@ -164,7 +164,8 @@ impl DictationController {
                             });
                         }
                         if self.config.notifications.show_recording_status {
-                            self.notifier.notify("Listening…", "Hold key while speaking");
+                            self.notifier
+                                .notify("Listening…", "Hold key while speaking");
                         }
                         tracing::debug!("recording started");
                         state = State::Recording {
@@ -180,7 +181,9 @@ impl DictationController {
                         ..
                     } => {
                         // User re-pressed during the release tail window — keep the session alive seamlessly.
-                        tracing::debug!("hotkey re-pressed during release tail; continuing recording");
+                        tracing::debug!(
+                            "hotkey re-pressed during release tail; continuing recording"
+                        );
                         state = State::Recording {
                             started_at,
                             streaming,
@@ -243,10 +246,10 @@ impl DictationController {
                                 }
                                 let can_emit_live = self.injector.supports_live_while_held()
                                     || !trigger_is_bare_modifier;
-                                match self.asr.start_session(
-                                    &self.config.asr.languages,
-                                    self.config.asr.beam,
-                                ) {
+                                match self
+                                    .asr
+                                    .start_session(&self.config.asr.languages, self.config.asr.beam)
+                                {
                                     Ok(session) => {
                                         *streaming = Some(StreamingState {
                                             session,
@@ -298,13 +301,8 @@ impl DictationController {
                         }
                     }
                 },
-                Err(RecvTimeoutError::Disconnected) => {
-                    if !matches!(state, State::Idle) {
-                        let _ = self.audio.stop();
-                        let _ = self.injector.end_session();
-                    }
-                    break;
-                }
+                // Teardown of an in-progress recording happens once, after the loop.
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
 
@@ -386,7 +384,10 @@ impl DictationController {
             // redecode guard or VAD silence drop on the very end of an utterance).
             if !finish_committed && !st.last_open_partial.is_empty() {
                 let rescued = std::mem::take(&mut st.last_open_partial);
-                tracing::debug!(chars = rescued.chars().count(), "rescuing uncommitted trailing partial");
+                tracing::debug!(
+                    chars = rescued.chars().count(),
+                    "rescuing uncommitted trailing partial"
+                );
                 apply_stream_updates(
                     &mut *self.injector,
                     &mut st,
@@ -413,7 +414,9 @@ impl DictationController {
             } else {
                 // Clear any leftover uncommitted text if nothing replaced it
                 if !st.displayed_open.is_empty() {
-                    let _ = self.injector.delete_chars(st.displayed_open.chars().count());
+                    let _ = self
+                        .injector
+                        .delete_chars(st.displayed_open.chars().count());
                     st.displayed_open.clear();
                 } else if st.has_native_preedit {
                     let _ = self.injector.update_preedit("");
@@ -769,11 +772,20 @@ mod tests {
         }
     }
 
+    /// Waits for a polled event; fixed sleeps are too short on loaded CI runners.
+    fn wait_for_event(events: &Mutex<Vec<String>>, wanted: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !events.lock().unwrap().iter().any(|e| e == wanted) {
+            assert!(std::time::Instant::now() < deadline, "never saw {wanted}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn full_mode_press_and_hold_transcribes_and_injects() {
         let mut cfg = Config::default();
         cfg.asr.mode = AsrMode::Full;
-        cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.min_hold_ms = 0;
         cfg.hotkey.release_tail_ms = 0;
         cfg.asr.append_space = true;
 
@@ -802,17 +814,13 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
 
-        assert_eq!(
-            *events.lock().unwrap(),
-            vec!["BEGIN", "TXT:سلام ", "END"]
-        );
+        assert_eq!(*events.lock().unwrap(), vec!["BEGIN", "TXT:سلام ", "END"]);
         assert!(asr.is_loaded());
     }
 
@@ -846,8 +854,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -856,9 +863,9 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(140));
+        wait_for_event(&events, "PRE:سلام حالت شما");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -900,8 +907,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -910,24 +916,21 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(120));
+        wait_for_event(&events, "TXT:م");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
 
         let ev = events.lock().unwrap().clone();
-        assert_eq!(
-            ev,
-            vec!["BEGIN", "TXT:سلان", "BS:1", "TXT:م", "END"]
-        );
+        assert_eq!(ev, vec!["BEGIN", "TXT:سلان", "BS:1", "TXT:م", "END"]);
     }
 
     #[test]
     fn short_tap_is_ignored() {
         let mut cfg = Config::default();
-        cfg.hotkey.min_hold_ms = 200;
+        cfg.hotkey.min_hold_ms = 5000;
 
         let asr = Arc::new(MockAsr {
             loaded: AtomicBool::new(true),
@@ -944,8 +947,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
 
@@ -969,7 +971,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
-        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.release_tail_ms = 1500;
         cfg.hotkey.key = "RightAlt".into();
 
         let script = VecDeque::from([
@@ -996,8 +998,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1006,16 +1007,16 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_event(&events, "PRE:سلام دنیا");
         tx.send(HotkeyEvent::Released).unwrap();
         // Mid-tail: preedit should already be cleared, commit should not have happened yet
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "PRE:");
         let mid_events = events.lock().unwrap().clone();
         assert!(mid_events.contains(&"PRE:".to_string()));
         assert!(!mid_events.iter().any(|e| e.starts_with("TXT:")));
 
         // After tail expires: commit lands cleanly once, without re-emitting a finish-time partial
-        std::thread::sleep(Duration::from_millis(140));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -1033,7 +1034,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
-        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.release_tail_ms = 1500;
         cfg.hotkey.key = "RightAlt".into();
 
         let script = VecDeque::from([
@@ -1056,8 +1057,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1066,14 +1066,14 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
+        wait_for_event(&events, "PRE:بخش اول");
         tx.send(HotkeyEvent::Released).unwrap();
         std::thread::sleep(Duration::from_millis(40));
-        // Re-press before the 120ms release tail expires
+        // Re-press before the release tail expires
         tx.send(HotkeyEvent::Pressed).unwrap();
         std::thread::sleep(Duration::from_millis(80));
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(180));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -1082,7 +1082,10 @@ mod tests {
         assert_eq!(ev.iter().filter(|e| e.as_str() == "BEGIN").count(), 1);
         assert_eq!(ev.iter().filter(|e| e.as_str() == "END").count(), 1);
         assert_eq!(
-            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            ev.iter()
+                .filter(|e| e.starts_with("TXT:"))
+                .cloned()
+                .collect::<Vec<_>>(),
             vec!["TXT:بخش اول و دوم"]
         );
     }
@@ -1133,10 +1136,7 @@ mod tests {
             false,
         );
 
-        assert_eq!(
-            *events.lock().unwrap(),
-            vec!["TXT:سلام.", "PRE: خوبی"]
-        );
+        assert_eq!(*events.lock().unwrap(), vec!["TXT:سلام.", "PRE: خوبی"]);
     }
 
     #[test]
@@ -1169,8 +1169,7 @@ mod tests {
             events: Arc::clone(&events),
         });
 
-        let mut ctrl =
-            DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
+        let mut ctrl = DictationController::new(cfg, asr, audio, injector, Arc::new(NullNotifier));
         let (tx, rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn({
@@ -1179,16 +1178,19 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_event(&events, "PRE:ممنون");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
 
         let ev = events.lock().unwrap().clone();
         assert_eq!(
-            ev.iter().filter(|e| e.starts_with("TXT:")).cloned().collect::<Vec<_>>(),
+            ev.iter()
+                .filter(|e| e.starts_with("TXT:"))
+                .cloned()
+                .collect::<Vec<_>>(),
             vec!["TXT:ممنون"]
         );
     }

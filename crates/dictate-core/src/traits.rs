@@ -38,7 +38,12 @@ pub trait AsrEngine: Send + Sync {
     fn preload(&self) -> Result<()>;
     fn unload_if_idle(&self, idle_for: Duration) -> bool;
     fn is_loaded(&self) -> bool;
-    fn transcribe(&self, audio_16k: &[f32], languages: &[String], beam: usize) -> Result<Transcript>;
+    fn transcribe(
+        &self,
+        audio_16k: &[f32],
+        languages: &[String],
+        beam: usize,
+    ) -> Result<Transcript>;
     fn start_session(&self, languages: &[String], beam: usize) -> Result<Box<dyn AsrSession>>;
     fn supported_languages(&self) -> Result<Vec<String>>;
 }

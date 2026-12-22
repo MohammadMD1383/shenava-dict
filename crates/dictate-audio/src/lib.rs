@@ -8,9 +8,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use dictate_core::{AudioCapture, AudioDeviceInfo, DictateError, Result};
 
-use crate::resample::{
-    AudioConditioner, StreamingResampler, TARGET_SAMPLE_RATE, downmix_to_mono,
-};
+use crate::resample::{AudioConditioner, StreamingResampler, TARGET_SAMPLE_RATE, downmix_to_mono};
 
 enum Cmd {
     Start(Sender<Result<()>>),
@@ -264,7 +262,7 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
         .map_err(|e| DictateError::Audio(format!("failed to get default input config: {e}")))?;
 
     let sample_format = default_cfg.sample_format();
-    let mut stream_cfg: StreamConfig = default_cfg.clone().into();
+    let mut stream_cfg: StreamConfig = default_cfg.into();
 
     // Prefer 16 kHz mono if supported in device's supported ranges to avoid resampling
     if let Ok(ranges) = device.supported_input_configs() {
@@ -316,10 +314,7 @@ fn open_stream(device_filter: &str) -> Result<ActiveStream> {
             stream_cfg,
             move |data: &[u16], _| {
                 if let Ok(mut g) = buf_clone.lock() {
-                    g.extend(
-                        data.iter()
-                            .map(|&s| (s as f32 - 32768.0) / 32768.0),
-                    );
+                    g.extend(data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0));
                 }
             },
             err_fn,

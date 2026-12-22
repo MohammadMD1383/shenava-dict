@@ -27,7 +27,7 @@ use crate::linux::notify::NotifySendNotifier;
 
 pub fn create_hotkey_listener(config: &Config) -> Result<Box<dyn HotkeyListener>> {
     let trigger = config.parsed_hotkey()?;
-    match config.hotkey.backend.to_ascii_lowercase().as_str() {
+    match config.hotkey.backend.trim().to_ascii_lowercase().as_str() {
         "auto" => {
             if EvdevHotkeyListener::has_readable_keyboards() {
                 match EvdevHotkeyListener::new(&trigger) {
@@ -51,7 +51,10 @@ pub fn create_hotkey_listener(config: &Config) -> Result<Box<dyn HotkeyListener>
     }
 }
 
-fn create_fallback_injector(config: &Config, notifier: Arc<dyn Notifier>) -> Result<Box<dyn TextInjector>> {
+fn create_fallback_injector(
+    config: &Config,
+    notifier: Arc<dyn Notifier>,
+) -> Result<Box<dyn TextInjector>> {
     if UinputInjector::is_available() && (has_wl_copy() || has_xclip()) {
         match UinputInjector::new(&config.injector) {
             Ok(inj) => return Ok(Box::new(inj)),
@@ -80,7 +83,7 @@ fn create_fallback_injector(config: &Config, notifier: Arc<dyn Notifier>) -> Res
 
 pub fn create_text_injector(config: &Config) -> Result<Box<dyn TextInjector>> {
     let notifier = create_notifier(config);
-    match config.injector.backend.to_ascii_lowercase().as_str() {
+    match config.injector.backend.trim().to_ascii_lowercase().as_str() {
         "auto" => {
             let fallback = create_fallback_injector(config, Arc::clone(&notifier)).ok();
             if IBusInjector::is_available() {

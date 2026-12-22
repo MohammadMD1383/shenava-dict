@@ -1,3 +1,6 @@
+// No console window next to the GUI on Windows release builds.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod text_input;
 mod theme;
@@ -7,9 +10,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use dictate_core::Config;
-use gpui::{
-    AppContext, Focusable, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{AppContext, Focusable, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::SettingsApp;

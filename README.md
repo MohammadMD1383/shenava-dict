@@ -1,6 +1,9 @@
 # shenava-dict
 
-Lightweight, fully offline, press-and-hold speech-to-text service for Linux (with a multiplatform Rust architecture), powered by [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) and [Shenava Rizeh v1.5](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.5) (60M int4 fine-tuned Persian + English).
+[![CI](https://github.com/MohammadMD1383/shenava-dict/actions/workflows/ci.yml/badge.svg)](https://github.com/MohammadMD1383/shenava-dict/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/MohammadMD1383/shenava-dict)](https://github.com/MohammadMD1383/shenava-dict/releases/latest)
+
+Lightweight, fully offline, press-and-hold speech-to-text service for Linux, with experimental Windows and macOS support, powered by [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) and [Shenava Rizeh v1.6](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6) (60M int4 fine-tuned Persian + English).
 
 ## Features
 
@@ -15,11 +18,50 @@ Lightweight, fully offline, press-and-hold speech-to-text service for Linux (wit
 - **Multiplatform workspace**:
   - `dictate-core`: OS-agnostic config, `AsrEngine`, `AudioCapture`, `HotkeyListener`, `TextInjector` traits, model manager, and state machine.
   - `dictate-audio`: Cross-platform `cpal` audio capture + linear resampling.
-  - `dictate-platform`: Linux (`evdev`, `uinput`, XDG `GlobalShortcuts` & `RemoteDesktop` portals, `wl-copy`/`xclip`, `wtype`/`xdotool`) with Windows/macOS stubs ready to implement.
+  - `dictate-platform`: Linux (`evdev`, `uinput`, XDG `GlobalShortcuts` & `RemoteDesktop` portals, `wl-copy`/`xclip`, `wtype`/`xdotool`) plus experimental Windows (`WH_KEYBOARD_LL`, `SendInput`) and macOS (`CGEventTap`) backends.
   - `dictate-cli`: `shenava-dict` daemon & CLI tools.
   - `dictate-gui`: `shenava-dict-gui` GPU-accelerated (GPUI) settings & diagnostics app.
 
-## Quick Start (Systemwide Install)
+## Install
+
+Download from the [latest release](https://github.com/MohammadMD1383/shenava-dict/releases/latest). `SHA256SUMS` lists the checksums.
+
+### Linux (x86_64 and ARM64, glibc 2.35+)
+
+| Distribution | Command |
+| --- | --- |
+| Debian / Ubuntu | `sudo apt install ./shenava-dict_*.deb` |
+| Fedora | `sudo dnf install ./shenava-dict-*.rpm` |
+| Arch | `sudo pacman -U ./shenava-dict-*.pkg.tar.zst` |
+| Other | unpack the `.tar.gz`, then `sudo ./scripts/install-system.sh` |
+
+After installing a package, as your normal user:
+
+```bash
+sudo usermod -aG input "$USER"   # then log out and back in
+shenava-dict setup               # downloads the speech model
+systemctl --user enable --now shenava-dict.service
+```
+
+### Windows (x86_64, experimental)
+
+Run `shenava-dict-*-windows-x86_64-setup.exe`. Tick "Start dictation when I sign in" if wanted, and let it download the model at the end. The hotkey can't reach windows running as administrator.
+
+### macOS (Apple silicon and Intel, experimental)
+
+Open the `.dmg` and drag **Shenava Dictation** to Applications. The app is not notarized, so allow it under System Settings → Privacy & Security after the first launch. Then:
+
+```bash
+cd "/Applications/Shenava Dictation.app/Contents/MacOS"
+./shenava-dict setup --install-service
+launchctl load -w ~/Library/LaunchAgents/io.github.shenavadict.daemon.plist
+```
+
+Grant **Input Monitoring**, **Accessibility** and **Microphone** access when asked, then restart the daemon.
+
+> Windows and macOS are built and unit-tested in CI but have not been tried on real hardware. Please report problems.
+
+## Build from source (Linux, systemwide)
 
 ```bash
 cargo build --release --workspace
@@ -72,7 +114,7 @@ release_tail_ms = 280
 max_duration_secs = 0 # 0 = unlimited
 
 [asr]
-model = "shenava-rizeh-v1.5"
+model = "shenava-rizeh"
 languages = ["fa", "en"]
 mode = "streaming" # or "full"
 stream_interval_ms = 160
@@ -88,6 +130,15 @@ shenava-dict test-file sample.wav
 shenava-dict test-mic --seconds 5
 shenava-dict test-inject "سلام دنیا" --delay-ms 2000
 ```
+
+## Staying up to date
+
+- **Model:** the default `shenava-rizeh` follows the Rizeh release bundled with the app. A weekly workflow opens a pull request when a newer one is published. After updating the app, the daemon downloads the new model and keeps using the old one if it can't.
+- **Engine and libraries:** Dependabot opens weekly pull requests for `tinyasr`, the other crates, the Rust toolchain and GitHub Actions.
+
+## Releasing
+
+Set `version` in `Cargo.toml`, then push a matching `v<version>` tag. The Release workflow builds, smoke-tests and publishes every installer.
 
 ## License
 

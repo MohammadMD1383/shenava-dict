@@ -9,7 +9,7 @@ pub mod linux;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub mod macos;
 
 pub mod service;
@@ -82,7 +82,15 @@ pub fn diagnose_platform() -> Vec<DiagnosticItem> {
     {
         linux::diagnose_linux()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::diagnose_macos()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::diagnose_windows()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         vec![DiagnosticItem {
             label: "Platform".to_string(),
@@ -97,7 +105,15 @@ pub fn capture_hotkey_native(cancel: Arc<AtomicBool>) -> Result<Option<KeyTrigge
     {
         linux::hotkey_evdev::capture_next_hotkey(cancel)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::capture_next_hotkey(cancel)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::capture_next_hotkey(cancel)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = cancel;
         Ok(None)

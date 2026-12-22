@@ -6,8 +6,9 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DictateError, Result};
+use crate::model_manager::find_preset;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub hotkey: HotkeyConfig,
@@ -15,18 +16,6 @@ pub struct Config {
     pub audio: AudioConfig,
     pub injector: InjectorConfig,
     pub notifications: NotificationConfig,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            hotkey: HotkeyConfig::default(),
-            asr: AsrConfig::default(),
-            audio: AudioConfig::default(),
-            injector: InjectorConfig::default(),
-            notifications: NotificationConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +55,7 @@ pub enum AsrMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AsrConfig {
-    /// Model preset name (e.g. "shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
+    /// Model preset name (e.g. "shenava-rizeh") or path to a .tzf / .tzf.gz file
     pub model: String,
     /// Allowed languages, e.g. ["fa", "en"] or ["fa"]
     pub languages: Vec<String>,
@@ -87,7 +76,7 @@ pub struct AsrConfig {
 impl Default for AsrConfig {
     fn default() -> Self {
         Self {
-            model: "shenava-rizeh-v1.5".to_string(),
+            model: "shenava-rizeh".to_string(),
             languages: vec!["fa".to_string(), "en".to_string()],
             mode: AsrMode::Streaming,
             stream_interval_ms: 160,
@@ -203,7 +192,10 @@ impl Config {
             if sys_cfg.exists() && path != sys_cfg {
                 let raw = fs::read_to_string(sys_cfg)?;
                 let cfg: Config = toml::from_str(&raw).map_err(|e| {
-                    DictateError::Config(format!("invalid system config at {}: {e}", sys_cfg.display()))
+                    DictateError::Config(format!(
+                        "invalid system config at {}: {e}",
+                        sys_cfg.display()
+                    ))
                 })?;
                 cfg.validate()?;
                 fs::write(path, raw)?;
@@ -213,10 +205,20 @@ impl Config {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(path)?;
-        let cfg: Config = toml::from_str(&raw)
-            .map_err(|e| DictateError::Config(format!("invalid config at {}: {e}", path.display())))?;
+        let mut cfg: Config = toml::from_str(&raw).map_err(|e| {
+            DictateError::Config(format!("invalid config at {}: {e}", path.display()))
+        })?;
         cfg.validate()?;
+        cfg.follow_latest_model();
         Ok(cfg)
+    }
+
+    /// Old defaults named one release ("shenava-rizeh-v1.5") but now load the latest,
+    /// so show the name that says so. The file is rewritten only on the next save.
+    fn follow_latest_model(&mut self) {
+        if let Some(preset) = find_preset(&self.asr.model) {
+            self.asr.model = preset.name.to_string();
+        }
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -234,9 +236,7 @@ impl Config {
             ));
         }
 
-        if self.asr.languages.is_empty()
-            || self.asr.languages.iter().any(|l| l.trim().is_empty())
-        {
+        if self.asr.languages.is_empty() || self.asr.languages.iter().any(|l| l.trim().is_empty()) {
             return Err(DictateError::Config(
                 "asr.languages must contain at least one non-empty language code".to_string(),
             ));
@@ -292,7 +292,7 @@ impl Config {
              # Safety cap on a single recording in seconds (0 = unlimited)\n\
              max_duration_secs = {}\n\n\
              [asr]\n\
-             # Model preset (\"shenava-rizeh-v1.5\") or path to a .tzf / .tzf.gz file\n\
+             # Model preset (\"shenava-rizeh\") or path to a .tzf / .tzf.gz file\n\
              model = {}\n\
              # Allowed languages in priority order\n\
              languages = [{}]\n\
@@ -390,8 +390,8 @@ release_tail_ms = 280
 max_duration_secs = 0
 
 [asr]
-# Model preset ("shenava-rizeh-v1.5") or path to a .tzf / .tzf.gz file
-model = "shenava-rizeh-v1.5"
+# Model preset ("shenava-rizeh") or path to a .tzf / .tzf.gz file
+model = "shenava-rizeh"
 # Allowed languages in priority order
 languages = ["fa", "en"]
 # "streaming" (live typing + autocorrect while holding) or "full" (transcribe on release)
@@ -557,7 +557,9 @@ impl KeyTrigger {
             .filter(|s| !s.is_empty())
             .collect();
         if parts.is_empty() {
-            return Err(DictateError::Config("hotkey.key cannot be empty".to_string()));
+            return Err(DictateError::Config(
+                "hotkey.key cannot be empty".to_string(),
+            ));
         }
         let mut parsed: Vec<KeyName> = parts
             .into_iter()
@@ -592,11 +594,7 @@ impl KeyTrigger {
     }
 
     pub fn to_config_string(&self) -> String {
-        let mut parts: Vec<String> = self
-            .modifiers
-            .iter()
-            .map(KeyName::canonical_name)
-            .collect();
+        let mut parts: Vec<String> = self.modifiers.iter().map(KeyName::canonical_name).collect();
         parts.push(self.key.canonical_name());
         parts.join("+")
     }
@@ -641,7 +639,7 @@ mod tests {
         assert_eq!(cfg.hotkey.key, "RightAlt");
         assert_eq!(cfg.hotkey.release_tail_ms, 280);
         assert_eq!(cfg.hotkey.max_duration_secs, 0);
-        assert_eq!(cfg.asr.model, "shenava-rizeh-v1.5");
+        assert_eq!(cfg.asr.model, "shenava-rizeh");
         assert_eq!(cfg.asr.languages, vec!["fa", "en"]);
         assert_eq!(cfg, Config::default());
     }
@@ -721,5 +719,14 @@ mod tests {
         let mut cfg = Config::default();
         cfg.hotkey.key = "NotARealKey".to_string();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn loading_renames_a_versioned_preset() {
+        let path = std::env::temp_dir().join(format!("shenava_rename_{}.toml", std::process::id()));
+        fs::write(&path, "[asr]\nmodel = \"shenava-rizeh-v1.5\"\n").unwrap();
+        let cfg = Config::load_or_create(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(cfg.unwrap().asr.model, "shenava-rizeh");
     }
 }

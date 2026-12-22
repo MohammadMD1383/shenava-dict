@@ -109,9 +109,19 @@ pub fn btn(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let (bg, hover_bg, text_col, border_col) = match variant {
-        ButtonVariant::Primary => (theme.accent, theme.accent_hover, theme.accent_text, theme.accent),
+        ButtonVariant::Primary => (
+            theme.accent,
+            theme.accent_hover,
+            theme.accent_text,
+            theme.accent,
+        ),
         ButtonVariant::Secondary => (theme.elevated_bg, theme.border, theme.text, theme.border),
-        ButtonVariant::Ghost => (gpui::transparent_black(), theme.elevated_bg, theme.text_muted, gpui::transparent_black()),
+        ButtonVariant::Ghost => (
+            gpui::transparent_black(),
+            theme.elevated_bg,
+            theme.text_muted,
+            gpui::transparent_black(),
+        ),
         ButtonVariant::Danger => (theme.danger_bg, theme.danger, theme.danger, theme.danger),
     };
 
@@ -149,7 +159,11 @@ pub fn toggle_switch(
     theme: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let track_bg = if checked { theme.accent } else { theme.elevated_bg };
+    let track_bg = if checked {
+        theme.accent
+    } else {
+        theme.elevated_bg
+    };
     let border = if checked { theme.accent } else { theme.border };
     let knob_bg = if checked {
         theme.accent_text

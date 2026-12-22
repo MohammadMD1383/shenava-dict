@@ -9,10 +9,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/shenava-dict/shenava-dict"
+repository = "https://github.com/MohammadMD1383/shenava-dict"
 
 [workspace.dependencies]
 tinyasr = "0.1"

@@ -7,9 +7,15 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN_SRC="$ROOT_DIR/target/release/shenava-dict"
-GUI_SRC="$ROOT_DIR/target/release/shenava-dict-gui"
-TARGET_USER="${SUDO_USER:-$USER}"
+# Release tarballs ship prebuilt binaries in bin/; a source checkout uses target/release.
+BIN_DIR="$ROOT_DIR/bin"
+[[ -x "$BIN_DIR/shenava-dict" ]] || BIN_DIR="$ROOT_DIR/target/release"
+BIN_SRC="$BIN_DIR/shenava-dict"
+GUI_SRC="$BIN_DIR/shenava-dict-gui"
+TARGET_USER="${SUDO_USER:-${USER:-root}}"
+if [[ -n "${PKEXEC_UID:-}" ]]; then
+    TARGET_USER="$(id -nu "$PKEXEC_UID")"
+fi
 
 if [[ ! -x "$BIN_SRC" ]]; then
     echo "Release binary not found at $BIN_SRC"
@@ -43,7 +49,7 @@ if [[ ! -f /etc/shenava-dict/config.toml ]]; then
 fi
 
 install -d -m 0755 /usr/local/share/shenava-dict/models
-/usr/local/bin/shenava-dict model download shenava-rizeh-v1.5 --dir /usr/local/share/shenava-dict/models
+/usr/local/bin/shenava-dict model download shenava-rizeh --dir /usr/local/share/shenava-dict/models
 chmod 0644 /usr/local/share/shenava-dict/models/*
 
 cat <<'EOF' > /etc/udev/rules.d/99-shenava-dict-uinput.rules

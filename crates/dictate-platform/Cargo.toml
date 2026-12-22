@@ -3,6 +3,7 @@ name = "dictate-platform"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 dictate-core = { path = "../dictate-core" }
@@ -14,3 +15,11 @@ evdev.workspace = true
 nix.workspace = true
 zbus.workspace = true
 tokio.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
