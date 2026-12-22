@@ -785,7 +785,7 @@ mod tests {
     fn full_mode_press_and_hold_transcribes_and_injects() {
         let mut cfg = Config::default();
         cfg.asr.mode = AsrMode::Full;
-        cfg.hotkey.min_hold_ms = 20;
+        cfg.hotkey.min_hold_ms = 0;
         cfg.hotkey.release_tail_ms = 0;
         cfg.asr.append_space = true;
 
@@ -814,9 +814,8 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -866,7 +865,7 @@ mod tests {
         tx.send(HotkeyEvent::Pressed).unwrap();
         wait_for_event(&events, "PRE:سلام حالت شما");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -919,7 +918,7 @@ mod tests {
         tx.send(HotkeyEvent::Pressed).unwrap();
         wait_for_event(&events, "TXT:م");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -931,7 +930,7 @@ mod tests {
     #[test]
     fn short_tap_is_ignored() {
         let mut cfg = Config::default();
-        cfg.hotkey.min_hold_ms = 200;
+        cfg.hotkey.min_hold_ms = 5000;
 
         let asr = Arc::new(MockAsr {
             loaded: AtomicBool::new(true),
@@ -972,7 +971,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
-        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.release_tail_ms = 1500;
         cfg.hotkey.key = "RightAlt".into();
 
         let script = VecDeque::from([
@@ -1008,16 +1007,16 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_event(&events, "PRE:سلام دنیا");
         tx.send(HotkeyEvent::Released).unwrap();
         // Mid-tail: preedit should already be cleared, commit should not have happened yet
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "PRE:");
         let mid_events = events.lock().unwrap().clone();
         assert!(mid_events.contains(&"PRE:".to_string()));
         assert!(!mid_events.iter().any(|e| e.starts_with("TXT:")));
 
         // After tail expires: commit lands cleanly once, without re-emitting a finish-time partial
-        std::thread::sleep(Duration::from_millis(140));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -1035,7 +1034,7 @@ mod tests {
         cfg.asr.mode = AsrMode::Streaming;
         cfg.asr.stream_interval_ms = 40;
         cfg.hotkey.min_hold_ms = 20;
-        cfg.hotkey.release_tail_ms = 120;
+        cfg.hotkey.release_tail_ms = 1500;
         cfg.hotkey.key = "RightAlt".into();
 
         let script = VecDeque::from([
@@ -1067,14 +1066,14 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
+        wait_for_event(&events, "PRE:بخش اول");
         tx.send(HotkeyEvent::Released).unwrap();
         std::thread::sleep(Duration::from_millis(40));
-        // Re-press before the 120ms release tail expires
+        // Re-press before the release tail expires
         tx.send(HotkeyEvent::Pressed).unwrap();
         std::thread::sleep(Duration::from_millis(80));
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(180));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
@@ -1179,9 +1178,9 @@ mod tests {
         });
 
         tx.send(HotkeyEvent::Pressed).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        wait_for_event(&events, "PRE:ممنون");
         tx.send(HotkeyEvent::Released).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        wait_for_event(&events, "END");
         shutdown.store(true, Ordering::SeqCst);
         drop(tx);
         handle.join().unwrap().unwrap();
