@@ -153,8 +153,10 @@ impl AsrEngine for TinyAsrEngine {
                 (format_words(&all_words), lang)
             }
             AsrMode::Streaming => {
-                let mut opts = tinyasr::Options::default();
-                opts.beam = beam.max(1);
+                let mut opts = tinyasr::Options {
+                    beam: beam.max(1),
+                    ..Default::default()
+                };
                 if let Some(first) = languages.first() {
                     opts.start_lang = first.clone();
                 }
@@ -191,8 +193,10 @@ impl AsrEngine for TinyAsrEngine {
             .name("shenava-asr-session".to_string())
             .spawn(move || {
                 let lang_refs: Vec<&str> = languages.iter().map(String::as_str).collect();
-                let mut opts = tinyasr::Options::default();
-                opts.beam = beam.max(1);
+                let mut opts = tinyasr::Options {
+                    beam: beam.max(1),
+                    ..Default::default()
+                };
                 if let Some(first) = languages.first() {
                     opts.start_lang = first.clone();
                 }

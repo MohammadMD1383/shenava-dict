@@ -3,6 +3,7 @@ name = "dictate-audio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 dictate-core = { path = "../dictate-core" }
