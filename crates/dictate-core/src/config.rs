@@ -6,6 +6,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DictateError, Result};
+use crate::model_manager::find_preset;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -204,11 +205,20 @@ impl Config {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(path)?;
-        let cfg: Config = toml::from_str(&raw).map_err(|e| {
+        let mut cfg: Config = toml::from_str(&raw).map_err(|e| {
             DictateError::Config(format!("invalid config at {}: {e}", path.display()))
         })?;
         cfg.validate()?;
+        cfg.follow_latest_model();
         Ok(cfg)
+    }
+
+    /// Old defaults named one release ("shenava-rizeh-v1.5") but now load the latest,
+    /// so show the name that says so. The file is rewritten only on the next save.
+    fn follow_latest_model(&mut self) {
+        if let Some(preset) = find_preset(&self.asr.model) {
+            self.asr.model = preset.name.to_string();
+        }
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -709,5 +719,14 @@ mod tests {
         let mut cfg = Config::default();
         cfg.hotkey.key = "NotARealKey".to_string();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn loading_renames_a_versioned_preset() {
+        let path = std::env::temp_dir().join(format!("shenava_rename_{}.toml", std::process::id()));
+        fs::write(&path, "[asr]\nmodel = \"shenava-rizeh-v1.5\"\n").unwrap();
+        let cfg = Config::load_or_create(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(cfg.unwrap().asr.model, "shenava-rizeh");
     }
 }
